@@ -373,3 +373,138 @@ body.app-open #desktop{visibility:hidden}
 .mall-thumb-x{position:absolute;top:3px;right:3px;width:24px;height:24px;min-height:24px;border-radius:50%;
   background:rgba(10,10,12,.7);color:#fff;font-size:15px;display:grid;place-items:center;line-height:1}
 .mall-thumbs-tip{color:#8a857c;font-size:13px;line-height:1.5;margin-bottom:14px}
+
+/* ===== 饭点: orange dot-matrix + cream grid (reference UI) ===== */
+.food-page{flex:1;display:flex;flex-direction:column;background:#fdf6ec;color:#16130f;min-height:0;position:relative}
+.food-scroll{background:#fdf6ec;padding:0 0 calc(var(--sab) + 110px)}
+.food-hero{background:#ff4d00;color:#16130f;padding:calc(var(--sat) + 14px) 18px 20px}
+.food-toprow{display:flex;align-items:center;gap:12px}
+.food-round{width:44px;height:44px;min-height:44px;border-radius:50%;background:#16130f;color:#fdf6ec;
+  font-size:22px;display:grid;place-items:center;flex:none}
+.food-loc{flex:1;border:1.5px solid rgba(22,19,15,.55);border-radius:24px;padding:11px 16px;
+  font-weight:700;letter-spacing:1px;font-size:14px;color:#16130f}
+.food-headline{font-family:"Courier New",monospace;font-weight:700;letter-spacing:2px;
+  font-size:38px;line-height:1.25;margin:22px 0 4px;
+  text-shadow:2px 2px 0 rgba(22,19,15,.18)}
+.food-tabs{display:flex;gap:22px;overflow-x:auto;background:#ff4d00;padding:6px 18px 16px;scrollbar-width:none}
+.food-tabs::-webkit-scrollbar{display:none}
+.food-tab{flex:none;font-weight:800;letter-spacing:1px;font-size:14.5px;color:#16130f;
+  padding:8px 4px;min-height:38px;text-transform:uppercase}
+.food-tab.on{background:#16130f;color:#fdf6ec;border-radius:20px;padding:8px 16px}
+.food-tab.plain{font-weight:600;letter-spacing:0}
+.food-grid{display:grid;grid-template-columns:1fr 1fr}
+.food-cell{position:relative;border-right:1px solid #e8ddcb;border-bottom:1px solid #e8ddcb;
+  padding:16px 16px 18px;min-height:196px;cursor:pointer}
+.food-cell:nth-child(2n){border-right:0}
+.food-cell-name{font-weight:800;letter-spacing:.5px;line-height:1.35;text-transform:uppercase}
+.food-cell-sub{color:#8a7a63;font-size:13px;margin-top:3px}
+.food-cell-price{color:#ff4d00;font-weight:700;margin-top:3px}
+.food-cell-emoji{font-size:76px;text-align:center;margin-top:14px;filter:drop-shadow(0 12px 14px rgba(90,50,10,.25))}
+.food-plus{position:absolute;left:14px;bottom:14px;width:38px;height:38px;min-height:38px;border-radius:50%;
+  border:1.5px solid #16130f;color:#16130f;font-size:20px;display:grid;place-items:center;background:#fdf6ec}
+.food-qty-badge{position:absolute;top:14px;right:14px;background:#ff4d00;color:#fff;font-weight:800;
+  min-width:26px;height:26px;border-radius:13px;display:grid;place-items:center;padding:0 7px}
+.food-fab{position:absolute;right:22px;bottom:calc(var(--sab) + 26px);z-index:6;width:88px;height:88px;
+  border-radius:50%;background:#ff4d00;color:#16130f;font-weight:800;font-size:16px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  box-shadow:0 16px 34px rgba(255,77,0,.42)}
+.food-fab-bag{font-size:22px}
+.food-fab i{position:absolute;top:-2px;right:-2px;background:#16130f;color:#fdf6ec;font-style:normal;
+  min-width:26px;height:26px;border-radius:13px;display:grid;place-items:center;font-size:13px;padding:0 6px}
+.food-live{display:flex;align-items:center;gap:12px;width:calc(100% - 32px);margin:16px;background:#16130f;
+  color:#fdf6ec;border-radius:18px;padding:14px 16px;text-align:left}
+.food-live .grow{flex:1;display:flex;flex-direction:column;gap:2px}
+.food-live small{color:#cbbfa9}
+.food-live-dot{width:11px;height:11px;border-radius:50%;background:#ff4d00;flex:none;
+  box-shadow:0 0 0 5px rgba(255,77,0,.25)}
+.food-note{color:#8a7a63;font-size:13.5px;text-align:center;margin:18px 20px 0;line-height:1.6}
+/* dish detail */
+.food-dish-scroll{padding-bottom:calc(var(--sab) + 26px)}
+.food-dish-hero{position:relative;background:#141414;color:#fdf6ec;min-height:300px;
+  padding:calc(var(--sat) + 16px) 20px 0;overflow:hidden}
+.food-close{position:absolute;top:calc(var(--sat) + 12px);left:16px;color:#fdf6ec;font-size:30px;
+  width:44px;height:44px;min-height:44px}
+.food-dish-name{position:absolute;left:20px;bottom:34px;max-width:52%;font-weight:800;font-size:25px;
+  letter-spacing:1px;line-height:1.3;text-transform:uppercase;display:flex;flex-direction:column;gap:8px}
+.food-dish-name small{font-size:13px;color:#b9ac96;letter-spacing:0;text-transform:none;font-weight:500}
+.food-dish-emoji{position:absolute;right:8px;bottom:-6px;font-size:168px;line-height:1;
+  filter:drop-shadow(0 20px 26px rgba(0,0,0,.5))}
+.food-dish-sheet{background:#fdf6ec;padding:22px 20px 6px}
+.food-dish-desc{line-height:1.6;margin:0 0 18px;color:#3d362b}
+.food-bars{display:flex;height:34px;border-radius:5px;overflow:hidden}
+.food-bars span{display:block}
+.food-legend{display:flex;gap:18px;margin:10px 0 24px;font-size:13.5px;color:#3d362b;flex-wrap:wrap}
+.food-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.food-size-row{display:flex;gap:34px;align-items:flex-end;margin-bottom:26px}
+.food-size{display:flex;flex-direction:column;align-items:center;gap:3px;color:#16130f}
+.food-size b{font-family:"Courier New",monospace;font-size:34px;letter-spacing:3px}
+.food-size small{color:#8a7a63;font-size:12.5px}
+.food-size.on{background:#16130f;color:#fdf6ec;border-radius:50%;width:104px;height:104px;
+  justify-content:center}
+.food-size.on small{color:#cbbfa9}
+.food-opt-label{font-size:14px;color:#3d362b;margin-bottom:9px}
+.food-seg{display:flex;border:1.5px solid #d9cdb6;border-radius:24px;overflow:hidden;margin-bottom:26px}
+.food-seg button{flex:1;padding:12px 6px;font-weight:700;letter-spacing:.5px;color:#16130f;min-height:46px}
+.food-seg button.on{background:#16130f;color:#fdf6ec;border-radius:24px}
+.food-add-row{display:flex;gap:14px;align-items:center}
+.food-qty{display:flex;align-items:center;gap:14px}
+.food-qty button{width:44px;height:44px;min-height:44px;border-radius:50%;border:1.5px solid #d9cdb6;
+  font-size:20px;color:#16130f}
+.food-add-btn{flex:1;background:#ff4d00;color:#16130f;border-radius:8px;padding:17px 18px;
+  display:flex;justify-content:space-between;font-weight:800;letter-spacing:.5px;font-size:16.5px}
+/* my order + status */
+.food-order-scroll{padding:calc(var(--sat) + 12px) 20px calc(var(--sab) + 30px)}
+.food-order-head{display:flex;align-items:center;gap:8px;margin-bottom:18px}
+.food-back{width:44px;height:44px;min-height:44px;font-size:24px;color:#16130f}
+.food-order-title{flex:1;text-align:center;font-weight:800;letter-spacing:2px}
+.food-trash{width:44px;height:44px;min-height:44px;font-size:19px}
+.food-mode{display:flex;border:1.5px solid #16130f;border-radius:24px;overflow:hidden;margin-bottom:24px}
+.food-mode button{flex:1;padding:12px 6px;font-weight:800;letter-spacing:1px;font-size:13.5px;color:#16130f}
+.food-mode button.on{background:#16130f;color:#fdf6ec;border-radius:24px}
+.food-line{display:flex;gap:16px;align-items:center;padding:14px 0;border-bottom:1px solid #eee2cf}
+.food-line-emoji{font-size:52px;width:64px;text-align:center;flex:none}
+.food-line .grow{flex:1;min-width:0}
+.food-line-name{font-weight:800;letter-spacing:.5px;text-transform:uppercase}
+.food-line-opt{color:#ff4d00;font-size:13.5px;margin-top:2px}
+.food-line-price{font-weight:700;margin-top:5px}
+.food-line-qty{display:flex;align-items:center;gap:12px;border:1.5px solid #d9cdb6;border-radius:20px;padding:3px 8px}
+.food-line-qty button{width:32px;height:32px;min-height:32px;font-size:18px;color:#16130f}
+.food-sum{margin-top:22px;border-top:1px solid #e8ddcb;padding-top:16px}
+.food-sum>div{display:flex;justify-content:space-between;padding:6px 0;color:#3d362b}
+.food-sum .food-total{border-top:1px solid #e8ddcb;margin-top:8px;padding-top:14px;align-items:center}
+.food-total b{font-family:"Courier New",monospace;color:#ff4d00;font-size:32px;letter-spacing:2px}
+.food-pay{display:flex;width:100%;justify-content:space-between;background:#ff4d00;color:#16130f;
+  border-radius:8px;padding:18px;margin-top:24px;font-weight:800;letter-spacing:1.5px;font-size:16.5px}
+.food-order-card{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:#fff;
+  border:1px solid #eee2cf;border-radius:18px;padding:16px;margin-bottom:12px;color:#16130f}
+.food-order-card .grow{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}
+.food-order-card small{color:#8a7a63;line-height:1.45}
+.food-status-tag{flex:none;background:#ff4d00;color:#fff;font-weight:800;border-radius:14px;padding:6px 13px;font-size:13.5px}
+.food-status-tag.done{background:#2e9e5b}
+.food-status-tag.cancel{background:#b9ac96}
+.food-status-hero{background:#16130f;color:#fdf6ec;border-radius:24px;padding:24px 20px;margin-bottom:22px}
+.food-status-big{font-family:"Courier New",monospace;font-size:31px;font-weight:700;letter-spacing:1.5px}
+.food-status-sub{color:#cbbfa9;margin:8px 0 20px}
+.food-progress{height:10px;border-radius:6px;background:#3a352c;overflow:hidden}
+.food-progress span{display:block;height:100%;background:#ff4d00;border-radius:6px;transition:width .6s}
+.food-progress-icons{display:flex;justify-content:space-between;margin-top:10px;font-size:21px}
+.food-timeline{margin-bottom:8px}
+.food-stage{display:flex;gap:15px;align-items:flex-start;padding:13px 0;position:relative;color:#a2937a}
+.food-stage::before{content:"";position:absolute;left:17px;top:52px;bottom:-8px;width:2px;background:#e8ddcb}
+.food-stage:last-child::before{display:none}
+.food-stage-dot{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid #e0d2b8;background:#fdf6ec;
+  display:grid;place-items:center;font-weight:800;z-index:1}
+.food-stage .grow{flex:1;display:flex;flex-direction:column;gap:2px;padding-top:5px}
+.food-stage small{color:#a2937a}
+.food-stage-time{padding-top:7px;font-weight:700}
+.food-stage.done,.food-stage.current{color:#16130f}
+.food-stage.done .food-stage-dot{background:#16130f;border-color:#16130f;color:#fdf6ec}
+.food-stage.current .food-stage-dot{background:#ff4d00;border-color:#ff4d00;color:#fff;
+  box-shadow:0 0 0 6px rgba(255,77,0,.2)}
+.food-rider{display:flex;gap:15px;align-items:center;background:#fff;border:1px solid #eee2cf;
+  border-radius:18px;padding:16px;margin:14px 0}
+.food-rider-emoji{font-size:42px}
+.food-rider .grow{flex:1;display:flex;flex-direction:column;gap:3px}
+.food-rider small{color:#8a7a63;line-height:1.5}
+.food-cancel{display:block;width:100%;background:#fff;color:#d92d20;border:1.5px solid #f3c6c1;
+  border-radius:12px;padding:15px;font-weight:700;margin-top:20px}

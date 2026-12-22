@@ -1551,63 +1551,204 @@ PAGES.shop.productEdit = p => {
     (prod ? '<button class="mall-cta danger" data-act="product-delete" data-arg="' + prod.id + '">DELETE 删除商品</button>' : '') +
   '</div></div>' + mallTabs('home') + '</div>';
 };
+/* 饭点 UI: follows the user's reference — orange dot-matrix header,
+   cream grid menu, black dish detail, MY ORDER sheet, delivery status. */
+function foodCartTotal(){
+  const s = CAT.shops.find(x => x.id === ui.cartFood.shopId);
+  if (!s) return 0;
+  return Object.entries(ui.cartFood.items).reduce((a, [key, qty]) => {
+    const m = s.menu.find(x => x.id === key.split('|')[0]);
+    const unit = (ui.cartFood.prices || {})[key] || (m ? m.price : 0);
+    return a + unit * qty;
+  }, 0);
+}
+function foodHeader(headline){
+  return '<div class="food-hero">' +
+    '<div class="food-toprow"><button class="food-round" data-act="back" aria-label="返回">‹</button>' +
+    '<button class="food-loc" data-act="food-orders">⌖ 家里 · 模拟配送 ⌄</button>' +
+    '<button class="food-round" data-act="food-orders" aria-label="订单">▤</button></div>' +
+    '<h1 class="food-headline">' + headline + '</h1></div>';
+}
+function foodCartFab(){
+  const n = cartCount(ui.cartFood.items);
+  if (!n) return '';
+  return '<button class="food-fab" data-act="food-cart"><span class="food-fab-bag">🛍</span>' +
+    money(foodCartTotal()) + '<i>' + n + '</i></button>';
+}
 PAGES.food = {
   home(){
     const list = CAT.shops.filter(s => ui.foodCat === '全部' || s.cat === ui.foodCat);
-    const n = cartCount(ui.cartFood.items);
-    return navbar('饭点', { action:{ label:'订单', act:'orders-open', arg:'food' } }) +
-    '<div class="scroll"><div class="large-title">饭点 <span class="sim-tag">模拟</span></div>' +
-    '<div class="chips">' + CAT.foodCategories.map(c =>
-      '<button class="chip ' + (ui.foodCat===c?'on':'') + '" data-act="food-cat" data-arg="' + c + '">' + c + '</button>').join('') +
-      '</div>' +
-    '<div class="group">' + list.map(s =>
-      '<button class="row" data-act="store-open" data-arg="' + s.id + '">' +
-      '<span style="font-size:34px;width:52px;height:52px;border-radius:12px;background:#e2f7f1;display:grid;place-items:center">' + s.emoji + '</span>' +
-      '<span class="grow"><div style="font-weight:600">' + esc(s.name) + '</div>' +
-      '<div class="sub">★ ' + s.rating + ' · 约 ' + s.eta + ' 分钟 · 配送费 ' + money(s.fee) + '</div></span>' +
-      '<span class="chev">›</span></button>').join('') + '</div></div>' +
-    '<div class="toolbar"><button class="btn" style="background:var(--mint)" data-act="food-cart">餐车' +
-      (n ? '（' + n + '）' : '') + '</button></div>';
+    const active = state.orders.filter(o => o.kind === 'food' && o.status !== 'cancelled' &&
+      !C.isDelivered(C.orderStatus(o, now()))).sort((a,b) => b.createdAt - a.createdAt)[0];
+    return '<div class="food-page"><div class="scroll food-scroll">' +
+      foodHeader('今天想吃<br>点什么？') +
+      '<div class="food-tabs">' + CAT.foodCategories.map(c =>
+        '<button class="food-tab' + (ui.foodCat === c ? ' on' : '') + '" data-act="food-cat" data-arg="' + c + '">' +
+        (c === '全部' ? 'FOR YOU' : c) + '</button>').join('') + '</div>' +
+      (active ? '<button class="food-live" data-act="food-status" data-arg="' + active.id + '">' +
+        '<span class="food-live-dot"></span><span class="grow"><b>' + esc(active.shopName) + ' · ' +
+        C.orderStatus(active, now()) + '</b><small>点开看出餐 / 送餐进度</small></span><span>›</span></button>' : '') +
+      '<div class="food-grid">' + list.map(s =>
+        '<div class="food-cell" data-act="store-open" data-arg="' + s.id + '">' +
+        '<div class="food-cell-name">' + esc(s.name) + '</div>' +
+        '<div class="food-cell-sub">★ ' + s.rating + ' · 约 ' + s.eta + ' 分钟</div>' +
+        '<div class="food-cell-price">配送费 ' + money(s.fee) + '</div>' +
+        '<div class="food-cell-emoji">' + s.emoji + '</div>' +
+        '<span class="food-plus">›</span></div>').join('') + '</div>' +
+      '<p class="food-note">模拟店铺 · 虚拟钱包支付 · 不会真实配送</p>' +
+    '</div>' + foodCartFab() + '</div>';
   },
   store(p){
     const s = CAT.shops.find(x => x.id === p.id);
-    if (!s) return navbar('饭点') + '<div class="scroll"><div class="empty">店铺不存在</div></div>';
-    return navbar(s.name) + '<div class="scroll">' +
-    '<p style="color:var(--muted)">★ ' + s.rating + ' · 约 ' + s.eta + ' 分钟送达 · 配送费 ' + money(s.fee) +
-    ' <span class="sim-tag">模拟店铺</span></p>' +
-    '<div class="group">' + s.menu.map(m => {
-      const qty = Object.entries(ui.cartFood.items)
-        .filter(([k]) => k.startsWith(m.id + '|')).reduce((a,[,v]) => a+v, 0);
-      return '<div class="row"><span style="font-size:32px">' + m.emoji + '</span>' +
-      '<span class="grow"><div>' + esc(m.name) + '</div><div class="price">' + money(m.price) + '</div>' +
-      (m.opts.length ? '<div class="chips" style="padding:6px 0 0">' + m.opts.map(o =>
-        '<button class="chip ' + ((ui.foodOpt||{})[m.id]===o?'on':'') + '" data-act="food-opt" data-arg="' + m.id + '|' + esc(o) + '">' + esc(o) + '</button>').join('') + '</div>' : '') +
-      '</span><span class="qty">' + (qty ? '<button data-act="food-dec" data-arg="' + m.id + '">−</button><b>' + qty + '</b>' : '') +
-      '<button data-act="food-add" data-arg="' + s.id + ':' + m.id + '" style="background:var(--mint);color:#fff">＋</button></span></div>';
-    }).join('') + '</div></div>' +
-    '<div class="toolbar"><button class="btn" style="background:var(--mint)" data-act="food-cart">去结算（' +
-      cartCount(ui.cartFood.items) + '）</button></div>';
+    if (!s) return '<div class="food-page">' + foodHeader('饭点') + '<div class="scroll food-scroll"><div class="empty">店铺不存在</div></div></div>';
+    return '<div class="food-page"><div class="scroll food-scroll">' +
+      foodHeader(esc(s.name)) +
+      '<div class="food-tabs"><span class="food-tab on">MENU</span>' +
+      '<span class="food-tab plain">★ ' + s.rating + '</span>' +
+      '<span class="food-tab plain">约 ' + s.eta + ' 分钟</span>' +
+      '<span class="food-tab plain">配送费 ' + money(s.fee) + '</span></div>' +
+      '<div class="food-grid">' + s.menu.map(m => {
+        const qty = Object.entries(ui.cartFood.items)
+          .filter(([k]) => k.startsWith(m.id + '|')).reduce((a,[,v]) => a+v, 0);
+        return '<div class="food-cell" data-act="dish-open" data-arg="' + s.id + ':' + m.id + '">' +
+          '<div class="food-cell-name">' + esc(m.name) + '</div>' +
+          '<div class="food-cell-price">' + money(m.price) + '</div>' +
+          '<div class="food-cell-emoji">' + m.emoji + '</div>' +
+          (qty ? '<span class="food-qty-badge">' + qty + '</span>' : '') +
+          '<button class="food-plus" data-act="food-add" data-arg="' + s.id + ':' + m.id + '" aria-label="加入餐车">＋</button></div>';
+      }).join('') + '</div>' +
+    '</div>' + foodCartFab() + '</div>';
+  },
+  dish(p){
+    const s = CAT.shops.find(x => x.id === p.shopId);
+    const m = s && s.menu.find(x => x.id === p.dishId);
+    if (!m) return '<div class="food-page">' + foodHeader('饭点') + '<div class="scroll food-scroll"><div class="empty">餐品不存在</div></div></div>';
+    const opt = (ui.foodOpt || {})[m.id] || (m.opts[0] || '');
+    const size = ui.dishSize || 'M';
+    const qty = ui.dishQty || 1;
+    const unit = m.price + (size === 'L' ? Math.round(m.price * 0.3) : 0);
+    const bars = [['#ff4d00', 52, '主味'], ['#141414', 20, '浓郁'], ['#d8d2c4', 16, '清爽'], ['#c6d92e', 12, '点缀']];
+    return '<div class="food-page"><div class="scroll food-scroll food-dish-scroll">' +
+      '<div class="food-dish-hero"><button class="food-close" data-act="back" aria-label="返回">×</button>' +
+        '<div class="food-dish-name">' + esc(m.name) + '<small>' + esc(s.name) + ' · 模拟餐品</small></div>' +
+        '<div class="food-dish-emoji">' + m.emoji + '</div></div>' +
+      '<div class="food-dish-sheet">' +
+        '<p class="food-dish-desc">' + esc(s.name) + '现做现送，预计 ' + s.eta +
+          ' 分钟送达。口味与份量都可以按你的喜好调整，送达不等于已食用。</p>' +
+        '<div class="food-bars">' + bars.map(b =>
+          '<span style="background:' + b[0] + ';flex:' + b[1] + '"></span>').join('') + '</div>' +
+        '<div class="food-legend">' + bars.map(b =>
+          '<span><i style="background:' + b[0] + '"></i>' + b[2] + '</span>').join('') + '</div>' +
+        '<div class="food-size-row">' +
+          '<button class="food-size' + (size === 'M' ? ' on' : '') + '" data-act="dish-size" data-arg="M">' +
+            '<b>M</b><small>标准份</small></button>' +
+          '<button class="food-size' + (size === 'L' ? ' on' : '') + '" data-act="dish-size" data-arg="L">' +
+            '<b>L</b><small>大份 +' + money(Math.round(m.price * 0.3)) + '</small></button></div>' +
+        (m.opts.length ? '<div class="food-opt-label">口味</div><div class="food-seg">' + m.opts.map(o =>
+          '<button class="' + (opt === o ? 'on' : '') + '" data-act="food-opt" data-arg="' + m.id + '|' + esc(o) + '">' +
+          esc(o) + '</button>').join('') + '</div>' : '') +
+        '<div class="food-add-row"><span class="food-qty">' +
+          '<button data-act="dish-qty-dec">−</button><b>' + qty + '</b>' +
+          '<button data-act="dish-qty-inc">＋</button></span>' +
+          '<button class="food-add-btn" data-act="dish-add" data-arg="' + s.id + ':' + m.id + '">' +
+          '<span>🛍 加入餐车</span><b>' + money(unit * qty) + '</b></button></div>' +
+      '</div>' +
+    '</div></div>';
   },
   cart(){
     const s = CAT.shops.find(x => x.id === ui.cartFood.shopId);
+    const mode = ui.foodMode || 'delivery';
     const lines = Object.entries(ui.cartFood.items).map(([key, qty]) => {
       const [mid, opt] = key.split('|');
       const item = s && s.menu.find(m => m.id === mid);
       return item ? { key, item, opt, qty } : null;
     }).filter(Boolean);
-    const subtotal = lines.reduce((a,l) => a + l.item.price * l.qty, 0);
-    const total = subtotal + (s ? s.fee : 0);
-    return navbar('确认餐车') + '<div class="scroll">' +
-    (lines.length && s ? '<div class="group-title">' + esc(s.name) + '</div><div class="group">' +
-      lines.map(l => '<div class="row"><span style="font-size:28px">' + l.item.emoji + '</span>' +
-        '<span class="grow"><div>' + esc(l.item.name) + '</div><div class="sub">' + esc(l.opt || '') + '</div></span>' +
-        '<span class="price">' + money(l.item.price * l.qty) + '</span></div>').join('') +
-      '<div class="row"><span class="grow">配送费</span><span>' + money(s.fee) + '</span></div></div>' +
-      '<p style="color:var(--muted)">虚拟钱包余额 ' + money(state.wallet.balance) + '。送达不等于已食用。</p>'
-      : '<div class="empty"><span class="big">🍱</span>餐车是空的，先去选一家店。</div>') +
-    '</div>' + (lines.length
-      ? '<div class="toolbar"><span style="align-self:center;font-weight:700">合计 ' + money(total) + '</span>' +
-        '<button class="btn" style="background:var(--mint)" data-act="food-checkout">确认订单</button></div>' : '');
+    const subtotal = lines.reduce((a,l) =>
+      a + (((ui.cartFood.prices || {})[l.key]) || l.item.price) * l.qty, 0);
+    const fee = s && mode === 'delivery' ? s.fee : 0;
+    const total = subtotal + fee;
+    const count = lines.reduce((a,l) => a + l.qty, 0);
+    return '<div class="food-page"><div class="scroll food-scroll food-order-scroll">' +
+      '<div class="food-order-head"><button class="food-back" data-act="back" aria-label="返回">←</button>' +
+      '<div class="food-order-title">MY ORDER</div>' +
+      (lines.length ? '<button class="food-trash" data-act="food-cart-clear" aria-label="清空">🗑</button>' : '<span style="width:44px"></span>') + '</div>' +
+      '<div class="food-mode"><button class="' + (mode === 'delivery' ? 'on' : '') + '" data-act="food-mode" data-arg="delivery">DELIVERY 外卖</button>' +
+      '<button class="' + (mode === 'pickup' ? 'on' : '') + '" data-act="food-mode" data-arg="pickup">DINE-IN 自取</button></div>' +
+      (lines.length && s
+        ? lines.map(l => '<div class="food-line"><span class="food-line-emoji">' + l.item.emoji + '</span>' +
+            '<span class="grow"><div class="food-line-name">' + esc(l.item.name) + '</div>' +
+            '<div class="food-line-opt">' + esc(l.opt || '标准') + '</div>' +
+            '<div class="food-line-price">' + money((((ui.cartFood.prices || {})[l.key]) || l.item.price) * l.qty) + '</div></span>' +
+            '<span class="food-line-qty"><button data-act="food-line-dec" data-arg="' + esc(l.key) + '">−</button>' +
+            '<b>' + l.qty + '</b><button data-act="food-line-inc" data-arg="' + esc(l.key) + '">＋</button></span></div>').join('') +
+          '<div class="food-sum"><div><span>' + count + ' Items · ' + esc(s.name) + '</span><b>' + money(subtotal) + '</b></div>' +
+          '<div><span>Delivery Fee</span><b>' + (fee ? money(fee) : '免配送费') + '</b></div>' +
+          '<div class="food-total"><span>Total</span><b>' + money(total) + '</b></div></div>' +
+          '<p class="food-note">虚拟钱包余额 ' + money(state.wallet.balance) + ' · 模拟订单，不会真实配送</p>' +
+          '<button class="food-pay" data-act="food-checkout"><span>PAY NOW</span><b>' + money(total) + '</b></button>'
+        : '<div class="empty"><span class="big">🍱</span>餐车是空的，先去选一家店。</div>') +
+    '</div></div>';
+  },
+  orders(){
+    const list = state.orders.filter(o => o.kind === 'food').sort((a,b) => b.createdAt - a.createdAt);
+    return '<div class="food-page"><div class="scroll food-scroll food-order-scroll">' +
+      '<div class="food-order-head"><button class="food-back" data-act="back" aria-label="返回">←</button>' +
+      '<div class="food-order-title">MY ORDERS</div><span style="width:44px"></span></div>' +
+      (list.length ? list.map(o => {
+        const status = C.orderStatus(o, now());
+        return '<button class="food-order-card" data-act="food-status" data-arg="' + o.id + '">' +
+          '<span class="grow"><b>' + esc(o.shopName) + '</b>' +
+          '<small>' + o.items.map(i => esc(i.name) + ' ×' + i.qty).join('、') + '</small>' +
+          '<small>' + new Date(o.createdAt).toLocaleString('zh-CN') + ' · ' + money(o.total) + '</small></span>' +
+          '<span class="food-status-tag' + (C.isDelivered(status) ? ' done' : status === '已取消' ? ' cancel' : '') + '">' +
+          status + '</span></button>';
+      }).join('') : '<div class="empty">还没有订单。</div>') +
+    '</div></div>';
+  },
+  status(p){
+    const o = state.orders.find(x => x.id === p.id);
+    if (!o) return '<div class="food-page">' + foodHeader('订单') + '<div class="scroll food-scroll"><div class="empty">订单不存在</div></div></div>';
+    const status = C.orderStatus(o, now());
+    const totalMs = (o.etaMinutes || 30) * 60000;
+    const frac = Math.min(1, Math.max(0, (now() - o.createdAt) / totalMs));
+    const remainMin = Math.max(0, Math.ceil((o.createdAt + totalMs - now()) / 60000));
+    const stages = [
+      { name:'已接单', desc:'店铺已收到订单', at:0 },
+      { name:'制作中', desc:'后厨正在出餐', at:0.2 },
+      { name:'配送中', desc:'骑手已取餐，正在路上', at:0.55 },
+      { name:'已送达', desc:'餐品已送到，请及时取餐', at:1 }];
+    const idx = status === '已取消' ? -1 : stages.findIndex(x => x.name === status);
+    const fmt = t => new Date(t).toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' });
+    return '<div class="food-page"><div class="scroll food-scroll food-order-scroll">' +
+      '<div class="food-order-head"><button class="food-back" data-act="back" aria-label="返回">←</button>' +
+      '<div class="food-order-title">ORDER STATUS</div><span style="width:44px"></span></div>' +
+      '<div class="food-status-hero">' +
+        '<div class="food-status-big">' + (status === '已取消' ? '已取消' :
+          status === '已送达' ? '已送达 🎉' : '约 ' + remainMin + ' 分钟送达') + '</div>' +
+        '<div class="food-status-sub">' + esc(o.shopName) + ' · ' + status +
+          (status !== '已取消' && status !== '已送达' ? ' · 预计 ' + fmt(o.createdAt + totalMs) + ' 到' : '') + '</div>' +
+        '<div class="food-progress"><span style="width:' + Math.round(frac * 100) + '%"></span></div>' +
+        '<div class="food-progress-icons"><span>🧾</span><span>🍳</span><span>🛵</span><span>🏠</span></div>' +
+      '</div>' +
+      '<div class="food-timeline">' + stages.map((st, i) => {
+        const stateCls = status === '已取消' ? '' : i < idx ? 'done' : i === idx ? 'current' : '';
+        const t = o.createdAt + totalMs * st.at;
+        return '<div class="food-stage ' + stateCls + '"><span class="food-stage-dot">' +
+          (i < idx || status === '已送达' ? '✓' : i + 1) + '</span>' +
+          '<span class="grow"><b>' + st.name + (st.name === '制作中' ? ' · 出餐' : st.name === '配送中' ? ' · 送餐' : '') + '</b>' +
+          '<small>' + st.desc + '</small></span>' +
+          '<span class="food-stage-time">' + (status === '已取消' ? '' : fmt(t)) + '</span></div>';
+      }).join('') + '</div>' +
+      (idx === 2 ? '<div class="food-rider"><span class="food-rider-emoji">🛵</span>' +
+        '<span class="grow"><b>模拟骑手 · 小饭</b><small>正在赶往「' + esc(o.place || '家里') + '」，请保持电话畅通（模拟）</small></span></div>' : '') +
+      '<div class="food-sum">' + o.items.map(i =>
+        '<div><span>' + esc(i.name) + ' ×' + i.qty + '</span><b>' + money(i.price * i.qty) + '</b></div>').join('') +
+        '<div class="food-total"><span>Total</span><b>' + money(o.total) + '</b></div></div>' +
+      '<p class="food-note">收件人：' + esc(o.recipient === 'self' ? (state.user.name || '我') : personName(o.recipient)) +
+        ' · ' + esc(o.place || '') + ' · 下单 ' + new Date(o.createdAt).toLocaleString('zh-CN') + '</p>' +
+      (!C.isDelivered(status) && status !== '已取消'
+        ? '<button class="food-cancel" data-act="order-cancel" data-arg="' + o.id + '">取消订单（退款到虚拟钱包）</button>' : '') +
+    '</div></div>';
   }
 };
 function etaText(min){ return min >= 1440 ? Math.round(min/1440) + ' 天' : min >= 60 ? Math.round(min/60) + ' 小时' : min + ' 分钟'; }
@@ -1640,7 +1781,6 @@ PAGES.shop.wallet = p => '<div class="mall-page">' + mallHeader('WALLET') +
   '<div class="scroll mall-scroll mall-wallet-scroll">' + walletBodyHtml() + '</div>' + mallTabs('wallet') + '</div>';
 PAGES.shop.orders = p => '<div class="mall-page">' + mallHeader('ORDERS') +
   '<div class="scroll mall-scroll">' + ordersListHtml('shopping') + '</div>' + mallTabs('orders') + '</div>';
-PAGES.food.orders = p => ordersPage('food');
 function checkoutSheet(kind){
   let items, total, eta, shopName;
   if (kind === 'shopping'){
@@ -1655,9 +1795,9 @@ function checkoutSheet(kind){
     const s = CAT.shops.find(x => x.id === ui.cartFood.shopId);
     items = Object.entries(ui.cartFood.items).map(([key, qty]) => {
       const [mid, opt] = key.split('|'); const m = s.menu.find(x => x.id === mid);
-      return { name: m.name + (opt ? '（' + opt + '）' : ''), qty, price: m.price };
+      return { name: m.name + (opt ? '（' + opt + '）' : ''), qty, price: (ui.cartFood.prices || {})[key] || m.price };
     });
-    total = items.reduce((a,i) => a + i.price * i.qty, 0) + s.fee;
+    total = items.reduce((a,i) => a + i.price * i.qty, 0) + (ui.foodMode === 'pickup' ? 0 : s.fee);
     eta = s.eta; shopName = s.name;
   }
   sheet('<h2>确认订单 <span class="sim-tag">模拟</span></h2>' +
@@ -1683,7 +1823,7 @@ function checkoutSheet(kind){
     if (kind === 'shopping') ui.cartShop = {}; else ui.cartFood = { shopId:null, items:{} };
     closeSheet(); save();
     toast('下单成功，余额 ' + money(state.wallet.balance));
-    push('orders');
+    if (kind === 'food') push('status', { id: order.id }); else push('orders');
   };
 }
 
@@ -2374,6 +2514,37 @@ const ACTIONS = {
     render();
   },
   'food-cart': () => push('cart'),
+  'food-orders': () => push('orders'),
+  'food-status': id => push('status', { id }),
+  'food-mode': m => { ui.foodMode = m; render(); },
+  'food-cart-clear': () => { ui.cartFood = { shopId:null, items:{} }; render(); },
+  'food-line-inc': key => { ui.cartFood.items[key]++; render(); },
+  'food-line-dec': key => { ui.cartFood.items[key]--;
+    if (ui.cartFood.items[key] <= 0) delete ui.cartFood.items[key]; render(); },
+  'dish-open': arg => { const [sid, mid] = arg.split(':');
+    ui.dishQty = 1; ui.dishSize = 'M'; push('dish', { shopId: sid, dishId: mid }); },
+  'dish-size': sz => { ui.dishSize = sz; render(); },
+  'dish-qty-inc': () => { ui.dishQty = Math.min(99, (ui.dishQty || 1) + 1); render(); },
+  'dish-qty-dec': () => { ui.dishQty = Math.max(1, (ui.dishQty || 1) - 1); render(); },
+  'dish-add': arg => {
+    const [sid, mid] = arg.split(':');
+    const shop = CAT.shops.find(x => x.id === sid);
+    const m = shop && shop.menu.find(x => x.id === mid);
+    if (!m) return;
+    if (ui.cartFood.shopId && ui.cartFood.shopId !== sid && cartCount(ui.cartFood.items)){
+      return confirmSheet('换一家店？', '餐车里已有其他店铺的餐品，继续将清空餐车。', '清空并添加', () => {
+        ui.cartFood = { shopId: sid, items:{} }; ACTIONS['dish-add'](arg);
+      });
+    }
+    ui.cartFood.shopId = sid;
+    const opt = [ui.dishSize === 'L' ? '大份' : '标准份', (ui.foodOpt || {})[mid] || m.opts[0] || '']
+      .filter(Boolean).join(' · ');
+    const key = mid + '|' + opt;
+    ui.cartFood.items[key] = (ui.cartFood.items[key] || 0) + (ui.dishQty || 1);
+    (ui.cartFood.prices = ui.cartFood.prices || {})[key] =
+      m.price + (ui.dishSize === 'L' ? Math.round(m.price * 0.3) : 0);
+    toast('已加入餐车'); goBack();
+  },
   'food-checkout': () => checkoutSheet('food'),
   'orders-open': kind => push('orders'),
   'order-cancel': id => {
@@ -2485,6 +2656,11 @@ document.addEventListener('pointerup', e => {
   ui.productImgIdx = dx < 0 ? Math.min(total - 1, idx + 1) : Math.max(0, idx - 1);
   render();
 });
+setInterval(() => {
+  const v = currentView();
+  if (v && v.app === 'food' && (v.page === 'status' || v.page === 'orders' || v.page === 'home') &&
+      !($('#sheet-root') && $('#sheet-root').innerHTML)) render(true);
+}, 20000);
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
