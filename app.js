@@ -147,6 +147,7 @@ function defaultState(){
               dock:['chat','reality','contacts','looks'] },
     wallpaper: '',
     customIcons: {},
+    shopFavs: [],
     posts: [],                       // {id,authorId,text,image,at,likes:[],comments:[{id,authorId,text,at,replyTo}]}
     chats: {},                       // charId -> [{id,from:'me'|charId,text,image,at,quote,status}]
     unread: {},
@@ -1337,40 +1338,112 @@ function photoReferences(photo){
 
 /* ---------- Shop & Food (virtual) ---------- */
 function cartCount(cart){ return Object.values(cart).reduce((s,n) => s+n, 0); }
+/* MALL UI: follows the user's reference — black canvas, condensed bold
+   title, pill chips, two-column photo cards with hearts, floating wallet
+   banner, bottom tab bar; detail = halftone card stack + cream sheet. */
+const MALL_GRADS = [
+  'linear-gradient(150deg,#3d4a55,#14181d)','linear-gradient(150deg,#6b5a4a,#2a2019)',
+  'linear-gradient(150deg,#7a8b99,#39434c)','linear-gradient(150deg,#9db4bd,#5d727c)',
+  'linear-gradient(150deg,#5c554e,#26221e)','linear-gradient(150deg,#42506b,#1a2130)',
+  'linear-gradient(150deg,#7d4a4a,#38201f)','linear-gradient(150deg,#8a7f6a,#4a4234)',
+  'linear-gradient(150deg,#4a5d58,#202b28)','linear-gradient(150deg,#96707e,#4c343e)',
+  'linear-gradient(150deg,#55606e,#232a33)','linear-gradient(150deg,#8f7a4d,#4c3f24)'];
+const MALL_SELLERS = ['ayan select','mono store','grey lab','seoul pick','daily goods','atelier k'];
+function mallVisual(prod, big){
+  const i = CAT.products.indexOf(prod);
+  return '<div class="mall-visual' + (big ? ' big' : '') + '" style="background:' + MALL_GRADS[i % MALL_GRADS.length] + '">' +
+    '<span class="mall-emoji">' + prod.emoji + '</span></div>';
+}
+function mallHeader(title){
+  return '<header class="mall-head"><button class="mall-back" data-act="back" aria-label="返回">‹</button>' +
+    '<div class="mall-head-title">' + esc(title) + '</div><span style="width:44px"></span></header>';
+}
+function mallTabs(active){
+  const n = cartCount(ui.cartShop);
+  const tab = (key, icon, label, act) =>
+    '<button class="mall-tab' + (active === key ? ' on' : '') + '" data-act="' + act + '">' +
+    '<span class="mall-tab-icon">' + icon + '</span><span>' + label + '</span></button>';
+  return '<nav class="mall-tabs">' +
+    tab('home','▦','SHOP','mall-home') +
+    tab('cart','🛒','CART' + (n ? ' ' + n : ''),'shop-cart') +
+    tab('orders','▤','ORDERS','orders-open') +
+    tab('wallet','◎','WALLET','mall-wallet') + '</nav>';
+}
 PAGES.shop = {
   home(){
     const q = (ui.shopQ || '').toLowerCase();
-    const list = CAT.products.filter(p =>
+    let list = CAT.products.filter(p =>
       (ui.shopCat === '全部' || p.cat === ui.shopCat) && (!q || p.name.toLowerCase().includes(q)));
-    const n = cartCount(ui.cartShop);
-    return navbar('MALL', { action:{ label:'订单', act:'orders-open', arg:'shopping' } }) +
-    '<div class="scroll"><div class="large-title">MALL <span class="sim-tag">模拟</span></div>' +
-    '<input class="searchbar" placeholder="搜索商品" value="' + esc(ui.shopQ || '') + '" data-input="shop-search">' +
-    '<div class="chips">' + CAT.shopCategories.map(c =>
-      '<button class="chip ' + (ui.shopCat===c?'on':'') + '" data-act="shop-cat" data-arg="' + c + '">' + c + '</button>').join('') + '</div>' +
-    '<div class="grid2">' + list.map(p =>
-      '<button class="card" data-act="product-open" data-arg="' + p.id + '">' +
-      '<div class="thumb">' + p.emoji + '</div><div>' + esc(p.name) + '</div>' +
-      '<div class="price">' + money(p.price) + '</div><div class="sub">约 ' + etaText(p.eta) + '送达</div></button>').join('') + '</div>' +
-    '</div>' +
-    '<div class="toolbar"><button class="btn" data-act="shop-cart">购物车' + (n ? '（' + n + '）' : '') + '</button></div>';
+    if (ui.shopFilter === 'fav') list = list.filter(p => state.shopFavs.includes(p.id));
+    if (ui.shopFilter === 'fast') list = list.filter(p => p.eta <= 1440);
+    const catIcon = { '全部':'♥','生活':'⌂','服饰':'✦','数码':'◎','礼物':'🎁','食品':'●' };
+    return '<div class="mall-page">' +
+    '<div class="scroll mall-scroll">' +
+      '<div class="mall-toprow"><button class="mall-back" data-act="back" aria-label="返回桌面">‹</button>' +
+      '<span class="mall-sim">SIMULATED · 模拟</span></div>' +
+      '<h1 class="mall-title">MALL</h1>' +
+      '<input class="mall-search" placeholder="SEARCH 搜索商品" value="' + esc(ui.shopQ || '') + '" data-input="shop-search">' +
+      '<div class="mall-chips">' + CAT.shopCategories.map(c =>
+        '<button class="mall-chip' + (ui.shopCat === c ? ' on' : '') + '" data-act="shop-cat" data-arg="' + c + '">' +
+        '<span>' + (catIcon[c] || '●') + '</span>' + c + '</button>').join('') + '</div>' +
+      '<div class="mall-filters">' +
+        '<button class="mall-filter hot' + (!ui.shopFilter ? ' on' : '') + '" data-act="mall-filter" data-arg="">全部</button>' +
+        '<button class="mall-filter' + (ui.shopFilter === 'fav' ? ' on' : '') + '" data-act="mall-filter" data-arg="fav">♥ 收藏</button>' +
+        '<button class="mall-filter' + (ui.shopFilter === 'fast' ? ' on' : '') + '" data-act="mall-filter" data-arg="fast">快送达</button>' +
+      '</div>' +
+      '<div class="mall-results">Results <span>' + list.length + ' items</span></div>' +
+      (list.length ? '<div class="mall-grid">' + list.map(p => {
+        const i = CAT.products.indexOf(p);
+        const fav = state.shopFavs.includes(p.id);
+        return '<div class="mall-card" data-act="product-open" data-arg="' + p.id + '">' +
+          '<div class="mall-photo">' + mallVisual(p) +
+            '<button class="mall-heart' + (fav ? ' on' : '') + '" data-act="mall-fav" data-arg="' + p.id +
+              '" aria-label="收藏">' + (fav ? '♥' : '♡') + '</button>' +
+            '<span class="mall-users">✎ ' + (3 + (i * 7) % 120) + 'K users</span></div>' +
+          '<div class="mall-name">' + esc(p.name) + '</div>' +
+          '<div class="mall-by">by ' + MALL_SELLERS[i % MALL_SELLERS.length] + '</div>' +
+          '<div class="mall-price">' + money(p.price) + '</div></div>';
+      }).join('') + '</div>'
+      : '<div class="mall-empty">NO RESULTS<br><span>换个分类或关键词试试</span></div>') +
+      '<div class="mall-banner"><div class="mall-banner-text"><b>★ 虚拟钱包</b>' +
+        '<span>余额 ' + money(state.wallet.balance) + ' · 下单自动扣款</span></div>' +
+        '<button class="mall-banner-btn" data-act="mall-wallet">WALLET</button></div>' +
+    '</div>' + mallTabs('home') + '</div>';
   },
   product(p){
     const prod = CAT.products.find(x => x.id === p.id);
-    if (!prod) return navbar('MALL') + '<div class="scroll"><div class="empty">商品不存在</div></div>';
+    if (!prod) return '<div class="mall-page">' + mallHeader('MALL') + '<div class="scroll mall-scroll"><div class="mall-empty">商品不存在</div></div></div>';
     const spec = ui.spec || prod.specs[0];
-    return navbar('商品详情') + '<div class="scroll">' +
-    '<div style="height:220px;border-radius:18px;background:linear-gradient(145deg,#eef3f9,#f6eef4);display:grid;place-items:center;font-size:96px;margin-bottom:16px">' + prod.emoji + '</div>' +
-    '<div style="font-size:21px;font-weight:700">' + esc(prod.name) + ' <span class="sim-tag">模拟商品</span></div>' +
-    '<div class="price" style="font-size:22px;margin:6px 0">' + money(prod.price) + '</div>' +
-    '<p style="color:var(--muted);line-height:1.6">' + esc(prod.desc) + '预计 ' + etaText(prod.eta) + '送达（虚拟物流）。</p>' +
-    '<div class="group-title">规格</div><div class="chips">' + prod.specs.map(s =>
-      '<button class="chip ' + (spec===s?'on':'') + '" data-act="product-spec" data-arg="' + esc(s) + '">' + esc(s) + '</button>').join('') + '</div>' +
-    '<div class="row" style="border-radius:14px"><span class="grow">数量</span>' +
-      '<span class="qty"><button data-act="qty-dec">−</button><b>' + (ui.qty || 1) + '</b><button data-act="qty-inc">＋</button></span></div>' +
-    '</div><div class="toolbar">' +
-    '<button class="btn secondary" data-act="shop-add" data-arg="' + prod.id + '">加入购物车</button>' +
-    '<button class="btn" data-act="shop-buy-now" data-arg="' + prod.id + '">立即购买</button></div>';
+    const fav = state.shopFavs.includes(prod.id);
+    return '<div class="mall-page"><div class="scroll mall-scroll mall-detail-scroll">' +
+      '<div class="mall-hero">' +
+        '<button class="mall-back dark" data-act="back" aria-label="返回">‹</button>' +
+        '<span class="mall-info">▤ INFO</span>' +
+        '<button class="mall-heart hero' + (fav ? ' on' : '') + '" data-act="mall-fav" data-arg="' + prod.id + '">' +
+          (fav ? '♥' : '♡') + '</button>' +
+        '<div class="mall-stack"><div class="mall-stack-card back2"></div>' +
+        '<div class="mall-stack-card back1"></div>' +
+        '<div class="mall-stack-card front">' + mallVisual(prod, true) + '</div></div>' +
+        '<div class="mall-dots"><i class="on"></i><i></i><i></i></div>' +
+      '</div>' +
+      '<div class="mall-sheet">' +
+        '<div class="mall-tags"><span class="mall-tag">' + esc(prod.cat) + '</span>' +
+        '<span class="mall-tag">模拟商品</span></div>' +
+        '<h2 class="mall-sheet-title">' + esc(prod.name) + '</h2>' +
+        '<p class="mall-sheet-desc">' + esc(prod.desc) + '预计 ' + etaText(prod.eta) +
+          '送达（虚拟物流），可自购或送给角色，签收后自购商品会进入物品栏。</p>' +
+        '<div class="mall-spec-label">规格 SPEC</div>' +
+        '<div class="mall-chips dark">' + prod.specs.map(sp =>
+          '<button class="mall-chip' + (spec === sp ? ' on' : '') + '" data-act="product-spec" data-arg="' + esc(sp) + '">' +
+          esc(sp) + '</button>').join('') + '</div>' +
+        '<div class="mall-qty-row"><span>数量 QTY</span>' +
+          '<span class="qty"><button data-act="qty-dec">−</button><b>' + (ui.qty || 1) + '</b>' +
+          '<button data-act="qty-inc">＋</button></span></div>' +
+        '<div class="mall-sheet-price">' + money(prod.price) + '</div>' +
+        '<button class="mall-cta" data-act="shop-buy-now" data-arg="' + prod.id + '">BUY NOW 立即购买</button>' +
+        '<button class="mall-cta ghost" data-act="shop-add" data-arg="' + prod.id + '">ADD TO CART 加入购物车</button>' +
+      '</div>' +
+    '</div>' + mallTabs('home') + '</div>';
   },
   cart(){
     const lines = Object.entries(ui.cartShop).map(([key, qty]) => {
@@ -1379,18 +1452,20 @@ PAGES.shop = {
       return prod ? { key, prod, spec, qty } : null;
     }).filter(Boolean);
     const total = lines.reduce((s,l) => s + l.prod.price * l.qty, 0);
-    return navbar('购物车') + '<div class="scroll">' +
-    (lines.length ? '<div class="group">' + lines.map(l =>
-      '<div class="row"><span style="font-size:30px">' + l.prod.emoji + '</span>' +
-      '<span class="grow"><div>' + esc(l.prod.name) + '</div><div class="sub">' + esc(l.spec || '') + '</div>' +
-      '<div class="price">' + money(l.prod.price * l.qty) + '</div></span>' +
-      '<span class="qty"><button data-act="cart-dec" data-arg="' + esc(l.key) + '">−</button><b>' + l.qty + '</b>' +
-      '<button data-act="cart-inc" data-arg="' + esc(l.key) + '">＋</button></span></div>').join('') + '</div>' +
-      '<p style="color:var(--muted)">虚拟钱包余额 ' + money(state.wallet.balance) + '。下单前会再次确认收件人与地点。</p>'
-      : '<div class="empty"><span class="big">🛒</span>购物车是空的。</div>') +
-    '</div>' + (lines.length
-      ? '<div class="toolbar"><span style="align-self:center;font-weight:700">合计 ' + money(total) + '</span>' +
-        '<button class="btn" data-act="shop-checkout">确认订单</button></div>' : '');
+    return '<div class="mall-page">' + mallHeader('CART') +
+    '<div class="scroll mall-scroll">' +
+    (lines.length ? lines.map(l =>
+      '<div class="mall-line">' + mallVisual(l.prod) +
+      '<div class="mall-line-main"><div class="mall-name">' + esc(l.prod.name) + '</div>' +
+      '<div class="mall-by">' + esc(l.spec || '') + '</div>' +
+      '<div class="mall-price">' + money(l.prod.price * l.qty) + '</div></div>' +
+      '<span class="qty dark"><button data-act="cart-dec" data-arg="' + esc(l.key) + '">−</button><b>' + l.qty + '</b>' +
+      '<button data-act="cart-inc" data-arg="' + esc(l.key) + '">＋</button></span></div>').join('') +
+      '<div class="mall-banner"><div class="mall-banner-text"><b>★ 合计 ' + money(total) + '</b>' +
+      '<span>虚拟钱包余额 ' + money(state.wallet.balance) + '</span></div>' +
+      '<button class="mall-banner-btn" data-act="shop-checkout">CHECKOUT</button></div>'
+      : '<div class="mall-empty">CART IS EMPTY<br><span>购物车是空的，去逛逛吧</span></div>') +
+    '</div>' + mallTabs('cart') + '</div>';
   }
 };
 PAGES.food = {
@@ -1453,11 +1528,10 @@ PAGES.food = {
   }
 };
 function etaText(min){ return min >= 1440 ? Math.round(min/1440) + ' 天' : min >= 60 ? Math.round(min/60) + ' 小时' : min + ' 分钟'; }
-function ordersPage(kind){
+function ordersListHtml(kind){
   const list = state.orders.filter(o => o.kind === kind).sort((a,b) => b.createdAt - a.createdAt);
   const steps = kind === 'food' ? ['已接单','制作中','配送中','已送达'] : ['已下单','打包中','配送中','已签收'];
-  return navbar(kind === 'food' ? '饭点订单' : 'MALL 订单') + '<div class="scroll">' +
-  (list.length ? list.map(o => {
+  return (list.length ? list.map(o => {
     const status = C.orderStatus(o, now());
     const idx = steps.indexOf(status);
     return '<div class="group" style="padding:14px">' +
@@ -1473,9 +1547,14 @@ function ordersPage(kind){
       (!C.isDelivered(status) && status !== '已取消'
         ? '<button class="btn danger" data-act="order-cancel" data-arg="' + o.id + '">取消订单（退款到虚拟钱包）</button>' : '') +
       '</div>';
-  }).join('') : '<div class="empty">还没有订单。</div>') + '</div>';
+  }).join('') : '<div class="empty">还没有订单。</div>');
 }
-PAGES.shop.orders = p => ordersPage('shopping');
+function ordersPage(kind){
+  return navbar(kind === 'food' ? '饭点订单' : 'MALL 订单') +
+    '<div class="scroll">' + ordersListHtml(kind) + '</div>';
+}
+PAGES.shop.orders = p => '<div class="mall-page">' + mallHeader('ORDERS') +
+  '<div class="scroll mall-scroll">' + ordersListHtml('shopping') + '</div>' + mallTabs('orders') + '</div>';
 PAGES.food.orders = p => ordersPage('food');
 function checkoutSheet(kind){
   let items, total, eta, shopName;
@@ -2084,6 +2163,13 @@ const ACTIONS = {
   'album-pick-cancel': () => { ui.albumPick = null; render(); },
   /* shop / food */
   'shop-cat': c => { ui.shopCat = c; render(); },
+  'mall-filter': f => { ui.shopFilter = f || null; render(); },
+  'mall-fav': (id, el, e) => { e.stopPropagation();
+    const i = state.shopFavs.indexOf(id);
+    if (i >= 0) state.shopFavs.splice(i, 1); else state.shopFavs.push(id);
+    save(); render(); },
+  'mall-home': () => { navStack = [{ app:'shop', page:'home', params:{} }]; render(); },
+  'mall-wallet': () => openApp('settings','wallet'),
   'food-cat': c => { ui.foodCat = c; render(); },
   'product-open': id => { ui.spec = null; ui.qty = 1; push('product', { id }); },
   'product-spec': s => { ui.spec = s; render(); },
