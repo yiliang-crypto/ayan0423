@@ -1918,7 +1918,7 @@ function liveOpenCompose(opts){
     for (const [accId, list] of Object.entries(L.follows))
       if (list.includes(author.id) && accId !== author.id)
         liveNotify(accId, 'followPost', author.id, post.id, text);
-    closeSheet(); save(); render(); toast('已发布');
+    closeSheet(); save(); render(); toast('已发布'); liveNpcReact(post);
   };
 }
 function liveAccountPanel(){
@@ -1991,7 +1991,7 @@ const LIVE_ACTIONS = {
       quoteOf: null, baseLikes: 0, baseReposts: 0, deleted: false };
     L.posts.push(post);
     if (parent) liveNotify(parent.authorId, 'reply', me.id, post.id, text);
-    save(); render();
+    save(); render(); liveNpcReact(post);
   },
   'live-repost': id => {
     const L = liveState(), me = liveMe(), post = livePost(id);
@@ -2341,6 +2341,63 @@ async function liveGenerate(){
     toast('生成失败：' + e.message.slice(0, 60));
   }
 }
+
+/* User 发帖/评论后，NPC（及偶尔 Char）会来回复：短句、走同一套协议校验 */
+async function liveNpcReact(userPost){
+  const cfg = apiConfig('chat');
+  if (!cfg.base || !cfg.model) return;
+  const L = liveState();
+  const today = new Date().toDateString();
+  if (L.genDay !== today){ L.genDay = today; L.genCount = 0; }
+  if (L.genCount >= 30) return;
+  liveEnsureNpcPool();
+  const npcs = L.accounts.filter(a => String(a.personId).startsWith('npc:'));
+  const chars = L.accounts.filter(a => a.personId !== 'user' &&
+    !String(a.personId).startsWith('npc:') && !a.alt);
+  const shuffle = arr => arr.sort(() => Math.random() - 0.5);
+  const picked = shuffle(npcs.slice()).slice(0, 2 + Math.floor(Math.random() * 2));
+  if (chars.length && Math.random() < 0.35) picked.push(shuffle(chars.slice())[0]);
+  if (!picked.length) return;
+  const parent = userPost.replyTo ? livePost(userPost.replyTo) : null;
+  const context = (parent ? '原帖（@' + ((liveAcc(parent.authorId) || {}).handle || '') + '）：' +
+      parent.text.slice(0, 200) + '\n' : '') +
+    '用户 @' + ((liveAcc(userPost.authorId) || {}).handle || '') +
+    (userPost.replyTo ? ' 的评论：' : ' 的帖子：') + userPost.text.slice(0, 300);
+  const batch = { version: 1, batchId: C.uid('batch'), now: new Date().toISOString(),
+    locale: 'zh-CN',
+    tasks: picked.map((a, i) => ({ taskId: 't_' + (i + 1), kind: 'reply',
+      authorId: a.id, voice: a.voice || '普通用户，语气自然',
+      targetId: userPost.id,
+      facts: [{ id: 'ctx', text: context }],
+      allowedMediaIds: [], allowedMentionIds: [], recentTexts: [] })) };
+  const prompt = '你为虚构社交平台 Live 撰写回复。只处理输入 tasks，保持每个账号身份与语气。' +
+    'facts 里是用户刚发的公开内容，你作为路人/网友自然回应：每条回复不超过 60 字，一两句短句，' +
+    '可以共鸣、调侃、提问或补充，不要长篇大论，不要统一加话题或表情，不要冒充 User，' +
+    '不知道也不猜测用户在现实中的身份。只输出一个合法 JSON 对象，不输出 Markdown 或解释。' +
+    '原样返回 version、batchId、taskId；每项只含 taskId、text、tags、mentionIds、mediaIds，数组无内容填 []。' +
+    '\n输入：' + JSON.stringify(batch);
+  try {
+    L.genCount++;
+    const raw = await callAI('chat', null, prompt, '你是 Live 平台的内容生成器，只输出协议 JSON。');
+    const accepted = liveValidateBatch(raw, batch);
+    if (!accepted || !accepted.length) return;
+    if (L.processedBatches.includes(batch.batchId)) return;
+    L.processedBatches.push(batch.batchId);
+    accepted.forEach((item, i) => {
+      const author = liveAcc(item.task.authorId);
+      const reply = { id: C.uid('post'), authorId: author.id,
+        text: item.text.slice(0, 120), images: [], tags: [], mentions: [],
+        at: now() + i * 1000, replyTo: userPost.id, quoteOf: null,
+        baseLikes: Math.floor(Math.random() * 15), baseReposts: 0, deleted: false };
+      L.posts.push(reply);
+      liveNotify(userPost.authorId, 'reply', author.id, reply.id, reply.text);
+    });
+    save();
+    const v = currentView();
+    if (v && v.app === 'feed') render(true);
+  } catch(e){ /* NPC 回复失败不打扰用户 */ }
+}
+
 function liveLoadDemo(){
   ensureLive();
   const L = liveState();

@@ -719,3 +719,7 @@ body.app-open #desktop{visibility:hidden}
   .live-profile-stats b{color:#f2f2f2}
 }
 @media (prefers-reduced-motion:reduce){.live-page *{transition:none!important;animation:none!important}}
+.live-compose-head>button.live-compose-publish{background:#171717;color:#fff}
+@media (prefers-color-scheme:dark){
+  .live-compose-head>button.live-compose-publish{background:#f2f2f2;color:#0a0a0a}
+}
