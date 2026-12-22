@@ -1357,10 +1357,15 @@ function allProducts(){
   for (const p of state.customProducts) map.set(p.id, p);
   return [...map.values()].filter(p => !state.hiddenProducts.includes(p.id));
 }
-function mallVisual(prod, big){
+function productImages(prod){
+  if (prod.images && prod.images.length) return prod.images;
+  return prod.image ? [prod.image] : [];
+}
+function mallVisual(prod, big, imgOverride){
   const i = Math.max(0, allProducts().indexOf(prod));
-  if (prod.image) return '<div class="mall-visual' + (big ? ' big' : '') + '">' +
-    '<img class="mall-img" src="' + prod.image + '" alt=""></div>';
+  const img = imgOverride !== undefined ? imgOverride : productImages(prod)[0];
+  if (img) return '<div class="mall-visual' + (big ? ' big' : '') + '">' +
+    '<img class="mall-img" src="' + img + '" alt=""></div>';
   return '<div class="mall-visual' + (big ? ' big' : '') + '" style="background:' + MALL_GRADS[i % MALL_GRADS.length] + '">' +
     '<span class="mall-emoji">' + (prod.emoji || '🛍️') + '</span></div>';
 }
@@ -1432,10 +1437,25 @@ PAGES.shop = {
         '<span class="mall-info">▤ INFO</span>' +
         '<button class="mall-heart hero' + (fav ? ' on' : '') + '" data-act="mall-fav" data-arg="' + prod.id + '">' +
           (fav ? '♥' : '♡') + '</button>' +
-        '<div class="mall-stack"><div class="mall-stack-card back2"></div>' +
-        '<div class="mall-stack-card back1"></div>' +
-        '<div class="mall-stack-card front">' + mallVisual(prod, true) + '</div></div>' +
-        '<div class="mall-dots"><i class="on"></i><i></i><i></i></div>' +
+        (() => {
+          const imgs = productImages(prod);
+          const slides = imgs.length ? imgs : [null];
+          const idx = Math.min(ui.productImgIdx || 0, slides.length - 1);
+          const prev = slides[(idx - 1 + slides.length) % slides.length];
+          const next = slides[(idx + 1) % slides.length];
+          return '<div class="mall-stack" data-carousel="' + slides.length + '">' +
+            '<div class="mall-stack-card back2">' + (slides.length > 2 ? mallVisual(prod, true, prev) : '') + '</div>' +
+            '<div class="mall-stack-card back1">' + (slides.length > 1 ? mallVisual(prod, true, next) : '') + '</div>' +
+            '<div class="mall-stack-card front">' + mallVisual(prod, true, slides[idx]) + '</div>' +
+            (slides.length > 1
+              ? '<button class="mall-arrow left" data-act="product-img-prev" aria-label="上一张">‹</button>' +
+                '<button class="mall-arrow right" data-act="product-img-next" aria-label="下一张">›</button>' : '') +
+            '</div>' +
+            '<div class="mall-dots">' + slides.map((_, i) =>
+              '<i class="' + (i === idx ? 'on' : '') + '" data-act="product-img-dot" data-arg="' + i + '"></i>').join('') +
+            '</div>' +
+            (slides.length > 1 ? '<div class="mall-swipe-tip">左右滑动查看 ' + (idx + 1) + ' / ' + slides.length + '</div>' : '');
+        })() +
       '</div>' +
       '<div class="mall-sheet">' +
         '<div class="mall-tags"><span class="mall-tag">' + esc(prod.cat) + '</span>' +
@@ -1505,14 +1525,20 @@ PAGES.shop.manage = () => {
 PAGES.shop.productEdit = p => {
   const prod = p.id ? allProducts().find(x => x.id === p.id) : null;
   const d = prod || { name:'', price:'', cat:'生活', desc:'', emoji:'🛍️', specs:['默认'], eta:1440 };
-  const img = ui.productDraftImage !== undefined ? ui.productDraftImage : (d.image || null);
+  const imgs = ui.productDraftImages !== undefined ? ui.productDraftImages : productImages(d);
+  const img = imgs[0] || null;
   const cats = CAT.shopCategories.filter(c => c !== '全部');
   return '<div class="mall-page">' + mallHeader(prod ? 'EDIT' : 'NEW PRODUCT') +
   '<div class="scroll mall-scroll"><div class="mall-form">' +
     '<div class="mall-form-photo" data-act="product-image-pick">' +
       (img ? '<img src="' + img + '" alt="">' : '<span>' + (d.emoji || '🛍️') + '</span>') +
-      '<div class="mall-form-photo-tip">点击上传商品图片</div></div>' +
-    (img ? '<button class="mall-mini" data-act="product-image-clear">移除图片，改用图样</button>' : '') +
+      '<div class="mall-form-photo-tip">点击添加商品图片（可多选）</div></div>' +
+    (imgs.length ? '<div class="mall-thumbs">' + imgs.map((im, i) =>
+      '<div class="mall-thumb"><img src="' + im + '" alt="">' +
+      (i === 0 ? '<span class="mall-thumb-cover">封面</span>' : '') +
+      '<button class="mall-thumb-x" data-act="product-image-remove" data-arg="' + i + '" aria-label="删除这张">×</button></div>'
+    ).join('') + '</div>' +
+    '<div class="mall-thumbs-tip">第一张是封面；详情页左右滑动按顺序看，比如蓝、黑、白三个颜色依次上传即可。</div>' : '') +
     field('pf-name','商品名称', d.name) +
     field('pf-price','价格', d.price, 'inputmode="decimal"') +
     '<div class="field"><label>分类</label><select id="pf-cat" class="input">' +
@@ -2228,16 +2254,36 @@ const ACTIONS = {
     if (i >= 0) state.shopFavs.splice(i, 1); else state.shopFavs.push(id);
     save(); render(); },
   'mall-manage': () => push('manage'),
-  'product-new': () => { ui.productDraftImage = undefined; push('productEdit', {}); },
-  'product-edit': id => { ui.productDraftImage = undefined; push('productEdit', { id }); },
+  'product-new': () => { ui.productDraftImages = undefined; push('productEdit', {}); },
+  'product-edit': id => { ui.productDraftImages = undefined; push('productEdit', { id }); },
   'product-image-pick': () => {
     const restore = preserveForm();
-    pickFile('image/*', async file => {
-      try { ui.productDraftImage = await fileToDataUrl(file, 900); render(); restore(); }
-      catch(e){ toast('图片读取失败'); }
-    });
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*'; input.multiple = true;
+    input.onchange = async () => {
+      const files = [...input.files].slice(0, 9);
+      if (!files.length) return;
+      const v = currentView();
+      const prod = v && v.params && v.params.id ? allProducts().find(p => p.id === v.params.id) : null;
+      const cur = ui.productDraftImages !== undefined ? ui.productDraftImages
+        : (prod ? productImages(prod) : []);
+      try {
+        const added = [];
+        for (const f of files) added.push(await fileToDataUrl(f, 900));
+        ui.productDraftImages = [...cur, ...added].slice(0, 9);
+        render(); restore();
+      } catch(e){ toast('图片读取失败'); }
+    };
+    input.click();
   },
-  'product-image-clear': () => { ui.productDraftImage = null; render(); },
+  'product-image-remove': i => {
+    const v = currentView();
+    const prod = v && v.params && v.params.id ? allProducts().find(p => p.id === v.params.id) : null;
+    const cur = ui.productDraftImages !== undefined ? [...ui.productDraftImages]
+      : (prod ? [...productImages(prod)] : []);
+    cur.splice(Number(i), 1);
+    ui.productDraftImages = cur; render();
+  },
   'product-save': id => {
     const name = val('pf-name'), price = parseFloat(val('pf-price'));
     if (!name) return toast('请填写商品名称');
@@ -2249,13 +2295,16 @@ const ACTIONS = {
       specs: val('pf-specs').split(/[,，]/).map(x => x.trim()).filter(Boolean).slice(0, 8),
       eta: Math.max(5, (parseFloat(val('pf-eta')) || 24) * 60),
       desc: val('pf-desc'),
-      image: ui.productDraftImage !== undefined ? ui.productDraftImage : (existing ? existing.image || null : null)
+      images: ui.productDraftImages !== undefined ? ui.productDraftImages
+        : (existing ? productImages(existing) : []),
+      image: null
     };
     if (!prod.specs.length) prod.specs = ['默认'];
     const i = state.customProducts.findIndex(p => p.id === prod.id);
     if (i >= 0) state.customProducts[i] = prod; else state.customProducts.push(prod);
     state.hiddenProducts = state.hiddenProducts.filter(x => x !== prod.id);
-    ui.productDraftImage = undefined;
+    prod.image = prod.images[0] || null;
+    ui.productDraftImages = undefined;
     save(); toast('商品已保存'); goBack();
   },
   'product-delete': id => {
@@ -2282,8 +2331,16 @@ const ACTIONS = {
     if (v && v.app === 'shop'){ if (v.page !== 'wallet') push('wallet'); }
     else openApp('shop','wallet'); },
   'food-cat': c => { ui.foodCat = c; render(); },
-  'product-open': id => { ui.spec = null; ui.qty = 1; push('product', { id }); },
-  'product-spec': s => { ui.spec = s; render(); },
+  'product-open': id => { ui.spec = null; ui.qty = 1; ui.productImgIdx = 0; push('product', { id }); },
+  'product-img-dot': i => { ui.productImgIdx = Number(i); render(); },
+  'product-img-prev': () => { ui.productImgIdx = Math.max(0, (ui.productImgIdx || 0) - 1); render(); },
+  'product-img-next': () => { ui.productImgIdx = (ui.productImgIdx || 0) + 1; render(); },
+  'product-spec': s => { ui.spec = s;
+    const v = currentView();
+    const prod = v && v.params ? allProducts().find(p => p.id === v.params.id) : null;
+    if (prod){ const i = (prod.specs || []).indexOf(s);
+      if (i >= 0 && productImages(prod).length > i) ui.productImgIdx = i; }
+    render(); },
   'qty-inc': () => { ui.qty = (ui.qty || 1) + 1; render(); },
   'qty-dec': () => { ui.qty = Math.max(1, (ui.qty || 1) - 1); render(); },
   'shop-add': id => {
@@ -2414,6 +2471,20 @@ async function maybeCharReact(){
 }
 
 /* global event delegation */
+let carouselStartX = null;
+document.addEventListener('pointerdown', e => {
+  if (e.target.closest('.mall-stack')) carouselStartX = e.clientX;
+});
+document.addEventListener('pointerup', e => {
+  if (carouselStartX === null) return;
+  const dx = e.clientX - carouselStartX; carouselStartX = null;
+  const stack = e.target.closest('.mall-stack');
+  if (!stack || Math.abs(dx) < 42) return;
+  const total = Number(stack.dataset.carousel || 1);
+  const idx = ui.productImgIdx || 0;
+  ui.productImgIdx = dx < 0 ? Math.min(total - 1, idx + 1) : Math.max(0, idx - 1);
+  render();
+});
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;

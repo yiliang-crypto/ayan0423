@@ -353,3 +353,23 @@ body.app-open #desktop{visibility:hidden}
   background:rgba(10,10,12,.72);color:#fff;border-radius:16px;padding:7px 16px;font-size:13.5px;white-space:nowrap}
 .mall-form .mall-mini{margin-bottom:14px}
 .mall-cta.danger{background:#fff;color:#d92d20;border:2px solid #f3c6c1;margin-top:11px}
+
+/* MALL product image carousel */
+.mall-stack{touch-action:pan-y}
+.mall-stack-card .mall-visual{position:absolute;inset:0}
+.mall-arrow{position:absolute;top:50%;transform:translateY(-50%);z-index:4;width:40px;height:40px;min-height:40px;
+  border-radius:50%;background:rgba(255,255,255,.88);color:#111;font-size:24px;display:grid;place-items:center;
+  box-shadow:0 6px 18px rgba(20,35,45,.25)}
+.mall-arrow.left{left:2px}
+.mall-arrow.right{right:2px}
+.mall-dots i{cursor:pointer}
+.mall-swipe-tip{text-align:center;color:rgba(20,35,45,.65);font-size:12.5px;margin-top:5px;position:relative;z-index:2}
+.mall-thumbs{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:none}
+.mall-thumbs::-webkit-scrollbar{display:none}
+.mall-thumb{position:relative;flex:none;width:74px;height:74px;border-radius:14px;overflow:hidden}
+.mall-thumb img{width:100%;height:100%;object-fit:cover}
+.mall-thumb-cover{position:absolute;left:5px;bottom:5px;background:#ff6a00;color:#111;font-size:10.5px;
+  font-weight:700;border-radius:7px;padding:1px 6px}
+.mall-thumb-x{position:absolute;top:3px;right:3px;width:24px;height:24px;min-height:24px;border-radius:50%;
+  background:rgba(10,10,12,.7);color:#fff;font-size:15px;display:grid;place-items:center;line-height:1}
+.mall-thumbs-tip{color:#8a857c;font-size:13px;line-height:1.5;margin-bottom:14px}
