@@ -28,73 +28,96 @@ const APPS = {
 };
 
 
-/* Original icon set: Korean-style light/dark grey, frosted-glass finish.
-   References (Messenger/Joom/Baemin/X/iOS) are layout inspiration only. */
-function frostIcon(id, c1, c2, inner){
+/* Original icon set v2: referenced apps keep their reference colours (vivid),
+   the rest follow old-iOS skeuomorphic patterns from the user's reference
+   screenshots: glossy top highlight, polka dots / stripes, metallic gears,
+   red calendar header, map pin. References are inspiration, not copies. */
+function glossIcon(id, c1, c2, inner, pattern){
+  let pat = '';
+  if (pattern === 'dots'){
+    pat = '<g fill="#ffffff" fill-opacity=".5">' +
+      [10,24,38,52].map(x => [12,26,40,54].map(y =>
+        '<circle cx="' + x + '" cy="' + ((y + (x % 28 === 10 ? 0 : 7)) % 60) + '" r="2.6"/>').join('')).join('') + '</g>';
+  } else if (pattern === 'stripes'){
+    pat = '<g fill="#ffffff" fill-opacity=".35">' +
+      [6,16,26,36,46,56].map(x => '<rect x="' + x + '" y="0" width="4.5" height="60"/>').join('') + '</g>';
+  }
   return '<svg viewBox="0 0 60 60" aria-hidden="true"><defs>' +
-    '<linearGradient id="fg-' + id + '" x1="0" y1="0" x2="1" y2="1">' +
+    '<linearGradient id="fg-' + id + '" x1="0" y1="0" x2="0" y2="1">' +
     '<stop offset="0" stop-color="' + c1 + '"/><stop offset="1" stop-color="' + c2 + '"/></linearGradient>' +
     '<linearGradient id="fh-' + id + '" x1="0" y1="0" x2="0" y2="1">' +
-    '<stop offset="0" stop-color="#ffffff" stop-opacity=".55"/>' +
-    '<stop offset=".5" stop-color="#ffffff" stop-opacity=".08"/>' +
-    '<stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient></defs>' +
-    '<rect width="60" height="60" rx="14" fill="url(#fg-' + id + ')"/>' + inner +
-    '<rect width="60" height="60" rx="14" fill="url(#fh-' + id + ')"/>' +
-    '<rect x=".75" y=".75" width="58.5" height="58.5" rx="13.5" fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="1.5"/></svg>';
+    '<stop offset="0" stop-color="#ffffff" stop-opacity=".65"/>' +
+    '<stop offset="1" stop-color="#ffffff" stop-opacity=".05"/></linearGradient>' +
+    '<clipPath id="fc-' + id + '"><rect width="60" height="60" rx="14"/></clipPath></defs>' +
+    '<g clip-path="url(#fc-' + id + ')">' +
+    '<rect width="60" height="60" fill="url(#fg-' + id + ')"/>' + pat + inner +
+    '<path d="M0 0h60v26c-18 7-42 7-60 0z" fill="url(#fh-' + id + ')"/></g>' +
+    '<rect x=".75" y=".75" width="58.5" height="58.5" rx="13.5" fill="none" stroke="#000000" stroke-opacity=".18" stroke-width="1.5"/></svg>';
 }
 function appIconSvg(app){
   const d = new Date();
-  const wd = ['SUN','MON','TUE','WED','THU','FRI','SAT'][d.getDay()];
+  const wd = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][d.getDay()];
   switch(app){
-    case 'feed': // LIVE: black tile, bold white L with a diagonal cut (X-inspired, not copied)
-      return frostIcon('feed','#2a2b30','#0c0d10',
-        '<path d="M21 13h8v26h15v8H21z" fill="#f5f5f7"/>' +
-        '<path d="M38 13l7 10h-7z" fill="#8e8e96"/>');
-    case 'shop': // MALL: shopping bag with a smile arc (Joom-inspired)
-      return frostIcon('shop','#f2f2f4','#d9d9de',
-        '<path d="M17 23h26l-2.2 24a3 3 0 0 1-3 2.7H22.2a3 3 0 0 1-3-2.7z" fill="#33343a"/>' +
-        '<path d="M24 23v-3a6 6 0 0 1 12 0v3" fill="none" stroke="#33343a" stroke-width="3.4" stroke-linecap="round"/>' +
-        '<path d="M24.5 35.5a6.5 6.5 0 0 0 11 0" fill="none" stroke="#f5f5f7" stroke-width="3" stroke-linecap="round"/>' +
-        '<circle cx="25" cy="31" r="1.7" fill="#f5f5f7"/><circle cx="35" cy="31" r="1.7" fill="#f5f5f7"/>');
-    case 'food': // 饭点: bold single character on dark tile (Baemin-inspired typography)
-      return frostIcon('food','#3a3b41','#1d1e22',
-        '<text x="30" y="41" text-anchor="middle" font-size="27" font-weight="800" fill="#f5f5f7" font-family="-apple-system,PingFang SC,sans-serif">饭</text>' +
-        '<circle cx="45" cy="16" r="3.4" fill="#c9c9cf"/>');
-    case 'chat': // TALk: gradient speech bubble with a white bolt (Messenger-inspired)
-      return frostIcon('chat','#ececef','#cfcfd6',
-        '<path d="M30 11a17 15.5 0 1 0 10.6 27.4L47 44l-1.7-6.2A17 15.5 0 0 0 30 11z" fill="#2e2f36"/>' +
-        '<path d="M33.5 19L24 33h6.4L28 41l10-14.5h-6.6z" fill="#f5f5f7"/>');
-    case 'album': // iOS Photos-inspired grey pinwheel
-      return frostIcon('album','#ffffff','#e8e8ec',
+    case 'feed': // LIVE: X-style black tile, bold white L with diagonal cut
+      return glossIcon('feed','#2b2c31','#000000',
+        '<path d="M21 13h8v26h15v8H21z" fill="#ffffff"/>' +
+        '<path d="M38 13l7 10h-7z" fill="#9a9aa2"/>');
+    case 'shop': // MALL: Joom-style vivid violet-pink bag on white
+      return glossIcon('shop','#ffffff','#f3e9ff',
+        '<defs><linearGradient id="bag" x1="0" y1="0" x2="1" y2="1">' +
+        '<stop offset="0" stop-color="#7b2ff7"/><stop offset="1" stop-color="#f107a3"/></linearGradient></defs>' +
+        '<path d="M16 22h28l-2.4 26a3.4 3.4 0 0 1-3.4 3H21.8a3.4 3.4 0 0 1-3.4-3z" fill="url(#bag)"/>' +
+        '<path d="M23.5 22v-3.5a6.5 6.5 0 0 1 13 0V22" fill="none" stroke="#7b2ff7" stroke-width="3.6" stroke-linecap="round"/>' +
+        '<path d="M24 36a7 7 0 0 0 12 0" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>' +
+        '<circle cx="24.5" cy="31.5" r="1.9" fill="#ffffff"/><circle cx="35.5" cy="31.5" r="1.9" fill="#ffffff"/>');
+    case 'food': // 饭点: Baemin mint, bold white character
+      return glossIcon('food','#35d6d0','#12a8a2',
+        '<text x="30" y="42" text-anchor="middle" font-size="28" font-weight="800" fill="#ffffff" font-family="-apple-system,PingFang SC,sans-serif">饭</text>');
+    case 'chat': // TALk: Messenger gradient bubble (blue-violet-pink), white bolt
+      return glossIcon('chat','#ffffff','#eef2ff',
+        '<defs><linearGradient id="msg" x1="0" y1="1" x2="1" y2="0">' +
+        '<stop offset="0" stop-color="#0099ff"/><stop offset=".55" stop-color="#a033ff"/>' +
+        '<stop offset="1" stop-color="#ff5280"/></linearGradient></defs>' +
+        '<path d="M30 8a19 17.5 0 1 0 12 31L48.5 45 46.6 38A19 17.5 0 0 0 30 8z" fill="url(#msg)"/>' +
+        '<path d="M34 17L23.5 32.5h6.8L27.5 41 39 25.5h-7z" fill="#ffffff"/>');
+    case 'album': // old-iOS Photos pinwheel, vivid petals
+      return glossIcon('album','#ffffff','#f2f2f4',
         [0,45,90,135,180,225,270,315].map((a,i) =>
-          '<ellipse cx="30" cy="19" rx="5.2" ry="10" fill="' +
-          ['#3a3b41','#6d6e76','#a7a7b0','#55565e','#8e8e96','#2e2f36','#c2c2ca','#7a7b84'][i] +
-          '" fill-opacity=".82" transform="rotate(' + a + ' 30 30)"/>').join(''));
-    case 'calendar': // iOS Calendar-inspired, live date
-      return frostIcon('cal','#ffffff','#ececf0',
-        '<text x="30" y="21" text-anchor="middle" font-size="10.5" font-weight="700" letter-spacing="1.5" fill="#55565e" font-family="-apple-system,sans-serif">' + wd + '</text>' +
-        '<text x="30" y="47" text-anchor="middle" font-size="27" font-weight="300" fill="#17181c" font-family="-apple-system,sans-serif">' + d.getDate() + '</text>');
-    case 'settings': // iOS Settings-inspired gear
-      return frostIcon('set','#d8d8de','#a9a9b2',
-        [0,45,90,135,180,225,270,315].map(a =>
-          '<rect x="26.6" y="12" width="6.8" height="11" rx="2.4" fill="#43444b" transform="rotate(' + a + ' 30 30)"/>').join('') +
-        '<circle cx="30" cy="30" r="12.5" fill="#43444b"/><circle cx="30" cy="30" r="5.6" fill="#d8d8de"/>');
-    case 'looks': // iOS Maps-inspired pin over grey streets
-      return frostIcon('looks','#eef0ea','#dde2d8',
-        '<path d="M0 22h60M0 42h60M20 0v60M42 0v60" stroke="#ffffff" stroke-width="6"/>' +
-        '<path d="M0 52Q30 40 60 50" stroke="#b9c4cf" stroke-width="5" fill="none"/>' +
-        '<path d="M30 12a11 11 0 0 1 11 11c0 8-11 19-11 19S19 31 19 23a11 11 0 0 1 11-11z" fill="#2e2f36"/>' +
-        '<circle cx="30" cy="23" r="4.6" fill="#f5f5f7"/>');
-    case 'contacts':
-      return frostIcon('con','#e9e9ed','#c6c6ce',
-        '<circle cx="30" cy="23" r="9" fill="#43444b"/>' +
-        '<path d="M13 50c2.5-9 9-13 17-13s14.5 4 17 13z" fill="#43444b"/>');
-    case 'reality':
-      return frostIcon('real','#43444b','#232429',
-        '<path d="M20 50V24a10 10 0 0 1 20 0v26z" fill="#e8e8ec"/>' +
-        '<path d="M24.5 50V26a5.5 5.5 0 0 1 11 0v24z" fill="#a7a7b0"/>' +
-        '<circle cx="37.5" cy="38" r="1.8" fill="#2e2f36"/>' +
-        '<path d="M14 50h32" stroke="#8e8e96" stroke-width="2.6" stroke-linecap="round"/>');
+          '<ellipse cx="30" cy="18.5" rx="5.4" ry="10.5" fill="' +
+          ['#ff9500','#ffcc00','#4cd964','#5ac8fa','#007aff','#5856d6','#ff2d92','#ff3b30'][i] +
+          '" fill-opacity=".88" transform="rotate(' + a + ' 30 30)"/>').join(''));
+    case 'calendar': // old-iOS Calendar: red header, big date
+      return glossIcon('cal','#ffffff','#e9e9ec',
+        '<path d="M0 0h60v17H0z" fill="#e0332b"/>' +
+        '<text x="30" y="13" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff" font-family="-apple-system,sans-serif">' + wd + '</text>' +
+        '<text x="30" y="50" text-anchor="middle" font-size="30" font-weight="600" fill="#111114" font-family="-apple-system,sans-serif">' + d.getDate() + '</text>');
+    case 'settings': // old-iOS metallic gears on perforated dark plate
+      return glossIcon('set','#6d6e76','#33343a',
+        '<g fill="#1d1e22" fill-opacity=".55">' +
+        [9,19,29,39,49].map(x => [9,19,29,39,49].map(y =>
+          '<circle cx="' + x + '" cy="' + y + '" r="1.6"/>').join('')).join('') + '</g>' +
+        [0,40,80,120,160,200,240,280,320].map(a =>
+          '<rect x="27" y="9" width="6" height="10" rx="1.6" fill="#c9c9cf" transform="rotate(' + a + ' 30 30)"/>').join('') +
+        '<circle cx="30" cy="30" r="14.5" fill="#a7a7b0"/><circle cx="30" cy="30" r="10" fill="#7a7b84"/>' +
+        '<circle cx="30" cy="30" r="4.4" fill="#43444b"/>' +
+        [45,165,285].map(a =>
+          '<rect x="28.6" y="19" width="2.8" height="9" rx="1.2" fill="#43444b" transform="rotate(' + a + ' 30 30)"/>').join(''));
+    case 'looks': // old-iOS Maps: peach streets, route, brown pin
+      return glossIcon('looks','#f7e3c8','#f3cfae',
+        '<path d="M-4 40Q18 30 30 40T64 34" stroke="#ffffff" stroke-width="9" fill="none"/>' +
+        '<path d="M14 -4Q22 22 12 64" stroke="#ffffff" stroke-width="7" fill="none"/>' +
+        '<path d="M44 -4Q38 26 50 64" stroke="#f9d976" stroke-width="5" fill="none"/>' +
+        '<path d="M38 12a10.5 10.5 0 0 1 10.5 10.5C48.5 30 38 41 38 41S27.5 30 27.5 22.5A10.5 10.5 0 0 1 38 12z" fill="#8a6d4f"/>' +
+        '<circle cx="38" cy="22.5" r="4.4" fill="#3a2e22"/>');
+    case 'contacts': // Korean theme: pink polka dots, white silhouette
+      return glossIcon('con','#ffd3e2','#ff9fbe',
+        '<circle cx="30" cy="23" r="9.5" fill="#ffffff"/>' +
+        '<path d="M12 52c2.5-10 9.5-14.5 18-14.5S45.5 42 48 52z" fill="#ffffff"/>', 'dots');
+    case 'reality': // Korean theme: brown polka dots, cream door
+      return glossIcon('real','#a9825f','#7d5c3e',
+        '<path d="M20 52V25a10 10 0 0 1 20 0v27z" fill="#fff6ea"/>' +
+        '<path d="M24.5 52V27a5.5 5.5 0 0 1 11 0v25z" fill="#e8b4c8"/>' +
+        '<circle cx="37.5" cy="40" r="1.9" fill="#7d5c3e"/>', 'dots');
     default: return '';
   }
 }
@@ -663,7 +686,7 @@ PAGES.settings = {
       '<button class="row" data-act="set-worldbooks"><span class="grow">世界书</span><span class="sub">' + state.worldbooks.length + ' 本</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-presets"><span class="grow">预设</span><span class="sub">' + state.presets.length + ' 套</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-wallpaper"><span class="grow">壁纸</span><span class="chev">›</span></button>' +
-      '<button class="row" data-act="set-icons"><span class="grow">图标装修</span><span class="sub">韩风灰调 · 磨砂玻璃</span><span class="chev">›</span></button>' +
+      '<button class="row" data-act="set-icons"><span class="grow">图标装修</span><span class="sub">参考色 + iOS 拟物</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-api"><span class="grow">API</span><span class="sub">' +
         esc(state.api.chat.model || '未配置') + '</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-backup"><span class="grow">数据备份与恢复</span><span class="chev">›</span></button>' +
@@ -750,7 +773,7 @@ PAGES.settings = {
 
   icons(){
     return navbar('图标装修') + '<div class="scroll">' +
-    '<p style="color:var(--muted);line-height:1.6;margin-top:0">默认是韩风浅灰/深灰 + 磨砂玻璃的一套。点任意图标可以换成你自己的图片，换过的会打标记；随时可以恢复默认。</p>' +
+    '<p style="color:var(--muted);line-height:1.6;margin-top:0">默认套装：有参考的 App 保留参考色，其他是 iOS 拟物风。点任意图标可以换成你自己的图片，换过的会打标记；随时可以恢复默认。</p>' +
     '<div class="group">' + Object.keys(APPS).map(app =>
       '<button class="row" data-act="icon-change" data-arg="' + app + '">' +
       '<span class="icon-preview">' + (state.customIcons[app]
@@ -1598,7 +1621,7 @@ const ACTIONS = {
   }, 400),
   'icon-reset-one': (app, el, e) => { e.stopPropagation();
     delete state.customIcons[app]; save(); render(); renderDesktop(); },
-  'icons-reset-all': () => confirmSheet('恢复默认图标', '将清除全部自定义图标图片，回到韩风灰调默认套装。', '全部恢复', () => {
+  'icons-reset-all': () => confirmSheet('恢复默认图标', '将清除全部自定义图标图片，回到默认套装。', '全部恢复', () => {
     state.customIcons = {}; save(); render(); renderDesktop();
   }),
   'set-api': () => push('api'),
