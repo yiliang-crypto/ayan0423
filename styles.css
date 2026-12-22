@@ -219,3 +219,8 @@ body.editing .app-icon .glyph{animation:wiggle .25s infinite alternate}
 body.app-open{background:var(--bg)}
 body.app-open #wallpaper{visibility:hidden}
 body.app-open #desktop{visibility:hidden}
+
+.app-icon .glyph{background:transparent;box-shadow:0 5px 16px rgba(25,25,35,.28)}
+.app-icon .glyph svg,.app-icon .glyph img{width:60px;height:60px;border-radius:14px;display:block;object-fit:cover}
+.icon-preview{width:48px;height:48px;flex:none}
+.icon-preview svg,.icon-preview img{width:48px;height:48px;border-radius:11px;display:block;object-fit:cover}

@@ -15,17 +15,89 @@ const WEEK = ['周日','周一','周二','周三','周四','周五','周六'];
 const money = n => (state.wallet.currency || '¥') + (Math.round(n*100)/100).toLocaleString('zh-CN',{minimumFractionDigits:2});
 
 const APPS = {
-  feed:    { name:'动态',   glyph:'🌀', bg:'linear-gradient(145deg,#fdfdfd,#e8e8ee)' },
-  shop:    { name:'购物',   glyph:'🛍️', bg:'linear-gradient(145deg,#ffe9d6,#ffd9c2)' },
-  food:    { name:'外卖',   glyph:'🍱', bg:'linear-gradient(145deg,#c9f5ea,#9fe8d8)' },
+  feed:    { name:'LIVE',   glyph:'🌀', bg:'linear-gradient(145deg,#fdfdfd,#e8e8ee)' },
+  shop:    { name:'MALL',   glyph:'🛍️', bg:'linear-gradient(145deg,#ffe9d6,#ffd9c2)' },
+  food:    { name:'饭点',   glyph:'🍱', bg:'linear-gradient(145deg,#c9f5ea,#9fe8d8)' },
   album:   { name:'相册',   glyph:'🌼', bg:'linear-gradient(145deg,#ffffff,#f2f2f7)' },
   calendar:{ name:'日历',   glyph:'📅', bg:'linear-gradient(145deg,#ffffff,#fdecec)' },
   settings:{ name:'设置',   glyph:'⚙️', bg:'linear-gradient(145deg,#e9e9ee,#c9c9d1)' },
-  chat:    { name:'聊天',   glyph:'💬', bg:'linear-gradient(145deg,#b8f0c8,#7fe0a0)' },
+  chat:    { name:'TALk',   glyph:'💬', bg:'linear-gradient(145deg,#b8f0c8,#7fe0a0)' },
   reality: { name:'现实',   glyph:'🚪', bg:'linear-gradient(145deg,#d9e6f7,#b9cfee)' },
   contacts:{ name:'联系人', glyph:'👤', bg:'linear-gradient(145deg,#d6d6de,#aeaeb8)' },
   looks:   { name:'Looks',  glyph:'📍', bg:'linear-gradient(145deg,#ffe3ec,#ffc2d4)' },
 };
+
+
+/* Original icon set: Korean-style light/dark grey, frosted-glass finish.
+   References (Messenger/Joom/Baemin/X/iOS) are layout inspiration only. */
+function frostIcon(id, c1, c2, inner){
+  return '<svg viewBox="0 0 60 60" aria-hidden="true"><defs>' +
+    '<linearGradient id="fg-' + id + '" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="' + c1 + '"/><stop offset="1" stop-color="' + c2 + '"/></linearGradient>' +
+    '<linearGradient id="fh-' + id + '" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="#ffffff" stop-opacity=".55"/>' +
+    '<stop offset=".5" stop-color="#ffffff" stop-opacity=".08"/>' +
+    '<stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient></defs>' +
+    '<rect width="60" height="60" rx="14" fill="url(#fg-' + id + ')"/>' + inner +
+    '<rect width="60" height="60" rx="14" fill="url(#fh-' + id + ')"/>' +
+    '<rect x=".75" y=".75" width="58.5" height="58.5" rx="13.5" fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="1.5"/></svg>';
+}
+function appIconSvg(app){
+  const d = new Date();
+  const wd = ['SUN','MON','TUE','WED','THU','FRI','SAT'][d.getDay()];
+  switch(app){
+    case 'feed': // LIVE: black tile, bold white L with a diagonal cut (X-inspired, not copied)
+      return frostIcon('feed','#2a2b30','#0c0d10',
+        '<path d="M21 13h8v26h15v8H21z" fill="#f5f5f7"/>' +
+        '<path d="M38 13l7 10h-7z" fill="#8e8e96"/>');
+    case 'shop': // MALL: shopping bag with a smile arc (Joom-inspired)
+      return frostIcon('shop','#f2f2f4','#d9d9de',
+        '<path d="M17 23h26l-2.2 24a3 3 0 0 1-3 2.7H22.2a3 3 0 0 1-3-2.7z" fill="#33343a"/>' +
+        '<path d="M24 23v-3a6 6 0 0 1 12 0v3" fill="none" stroke="#33343a" stroke-width="3.4" stroke-linecap="round"/>' +
+        '<path d="M24.5 35.5a6.5 6.5 0 0 0 11 0" fill="none" stroke="#f5f5f7" stroke-width="3" stroke-linecap="round"/>' +
+        '<circle cx="25" cy="31" r="1.7" fill="#f5f5f7"/><circle cx="35" cy="31" r="1.7" fill="#f5f5f7"/>');
+    case 'food': // 饭点: bold single character on dark tile (Baemin-inspired typography)
+      return frostIcon('food','#3a3b41','#1d1e22',
+        '<text x="30" y="41" text-anchor="middle" font-size="27" font-weight="800" fill="#f5f5f7" font-family="-apple-system,PingFang SC,sans-serif">饭</text>' +
+        '<circle cx="45" cy="16" r="3.4" fill="#c9c9cf"/>');
+    case 'chat': // TALk: gradient speech bubble with a white bolt (Messenger-inspired)
+      return frostIcon('chat','#ececef','#cfcfd6',
+        '<path d="M30 11a17 15.5 0 1 0 10.6 27.4L47 44l-1.7-6.2A17 15.5 0 0 0 30 11z" fill="#2e2f36"/>' +
+        '<path d="M33.5 19L24 33h6.4L28 41l10-14.5h-6.6z" fill="#f5f5f7"/>');
+    case 'album': // iOS Photos-inspired grey pinwheel
+      return frostIcon('album','#ffffff','#e8e8ec',
+        [0,45,90,135,180,225,270,315].map((a,i) =>
+          '<ellipse cx="30" cy="19" rx="5.2" ry="10" fill="' +
+          ['#3a3b41','#6d6e76','#a7a7b0','#55565e','#8e8e96','#2e2f36','#c2c2ca','#7a7b84'][i] +
+          '" fill-opacity=".82" transform="rotate(' + a + ' 30 30)"/>').join(''));
+    case 'calendar': // iOS Calendar-inspired, live date
+      return frostIcon('cal','#ffffff','#ececf0',
+        '<text x="30" y="21" text-anchor="middle" font-size="10.5" font-weight="700" letter-spacing="1.5" fill="#55565e" font-family="-apple-system,sans-serif">' + wd + '</text>' +
+        '<text x="30" y="47" text-anchor="middle" font-size="27" font-weight="300" fill="#17181c" font-family="-apple-system,sans-serif">' + d.getDate() + '</text>');
+    case 'settings': // iOS Settings-inspired gear
+      return frostIcon('set','#d8d8de','#a9a9b2',
+        [0,45,90,135,180,225,270,315].map(a =>
+          '<rect x="26.6" y="12" width="6.8" height="11" rx="2.4" fill="#43444b" transform="rotate(' + a + ' 30 30)"/>').join('') +
+        '<circle cx="30" cy="30" r="12.5" fill="#43444b"/><circle cx="30" cy="30" r="5.6" fill="#d8d8de"/>');
+    case 'looks': // iOS Maps-inspired pin over grey streets
+      return frostIcon('looks','#eef0ea','#dde2d8',
+        '<path d="M0 22h60M0 42h60M20 0v60M42 0v60" stroke="#ffffff" stroke-width="6"/>' +
+        '<path d="M0 52Q30 40 60 50" stroke="#b9c4cf" stroke-width="5" fill="none"/>' +
+        '<path d="M30 12a11 11 0 0 1 11 11c0 8-11 19-11 19S19 31 19 23a11 11 0 0 1 11-11z" fill="#2e2f36"/>' +
+        '<circle cx="30" cy="23" r="4.6" fill="#f5f5f7"/>');
+    case 'contacts':
+      return frostIcon('con','#e9e9ed','#c6c6ce',
+        '<circle cx="30" cy="23" r="9" fill="#43444b"/>' +
+        '<path d="M13 50c2.5-9 9-13 17-13s14.5 4 17 13z" fill="#43444b"/>');
+    case 'reality':
+      return frostIcon('real','#43444b','#232429',
+        '<path d="M20 50V24a10 10 0 0 1 20 0v26z" fill="#e8e8ec"/>' +
+        '<path d="M24.5 50V26a5.5 5.5 0 0 1 11 0v24z" fill="#a7a7b0"/>' +
+        '<circle cx="37.5" cy="38" r="1.8" fill="#2e2f36"/>' +
+        '<path d="M14 50h32" stroke="#8e8e96" stroke-width="2.6" stroke-linecap="round"/>');
+    default: return '';
+  }
+}
 
 function defaultPreset(name, style){
   return { id: C.uid('preset'), name, temperature: 0.8, top_p: 0.95,
@@ -51,6 +123,7 @@ function defaultState(){
     layout: { desktop:['feed','shop','food','album','calendar','settings'],
               dock:['chat','reality','contacts','looks'] },
     wallpaper: '',
+    customIcons: {},
     posts: [],                       // {id,authorId,text,image,at,likes:[],comments:[{id,authorId,text,at,replyTo}]}
     chats: {},                       // charId -> [{id,from:'me'|charId,text,image,at,quote,status}]
     unread: {},
@@ -216,8 +289,9 @@ function render(restoreScroll){
 function iconHtml(app){
   const a = APPS[app];
   const unread = app === 'chat' ? Object.values(state.unread).reduce((s,n) => s+n, 0) : 0;
+  const custom = state.customIcons && state.customIcons[app];
   return '<button class="app-icon" data-app="' + app + '" aria-label="' + a.name + '">' +
-    '<span class="glyph" style="background:' + a.bg + '">' + a.glyph + '</span>' +
+    '<span class="glyph">' + (custom ? '<img src="' + custom + '" alt="">' : appIconSvg(app)) + '</span>' +
     '<span class="label">' + a.name + '</span>' +
     (unread ? '<span class="badge">' + unread + '</span>' : '') + '</button>';
 }
@@ -321,7 +395,7 @@ function guideSteps(){
     { label:'设置', done: !!state.api.chat.base, go:() => openApp('settings') },
     { label:'API', done: !!state.api.chat.base && !!state.api.chat.model, go:() => openApp('settings','api') },
     { label:'测试连接', done: !!state.api.chat.testedOk, go:() => openApp('settings','api') },
-    { label:'开始聊天', done: Object.keys(state.chats).length > 0, go:() => openApp('chat') },
+    { label:'开始 TALk', done: Object.keys(state.chats).length > 0, go:() => openApp('chat') },
   ];
 }
 function maybeGuide(){
@@ -589,6 +663,7 @@ PAGES.settings = {
       '<button class="row" data-act="set-worldbooks"><span class="grow">世界书</span><span class="sub">' + state.worldbooks.length + ' 本</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-presets"><span class="grow">预设</span><span class="sub">' + state.presets.length + ' 套</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-wallpaper"><span class="grow">壁纸</span><span class="chev">›</span></button>' +
+      '<button class="row" data-act="set-icons"><span class="grow">图标装修</span><span class="sub">韩风灰调 · 磨砂玻璃</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-api"><span class="grow">API</span><span class="sub">' +
         esc(state.api.chat.model || '未配置') + '</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-backup"><span class="grow">数据备份与恢复</span><span class="chev">›</span></button>' +
@@ -672,6 +747,21 @@ PAGES.settings = {
     '<button class="btn secondary" data-act="item-image" data-arg="' + (p.id || '') + '">从相册选择图片</button>' +
     '<p style="color:var(--muted);font-size:13px">原有物品无需填写购买记录或日期。</p></div>';
   },
+
+  icons(){
+    return navbar('图标装修') + '<div class="scroll">' +
+    '<p style="color:var(--muted);line-height:1.6;margin-top:0">默认是韩风浅灰/深灰 + 磨砂玻璃的一套。点任意图标可以换成你自己的图片，换过的会打标记；随时可以恢复默认。</p>' +
+    '<div class="group">' + Object.keys(APPS).map(app =>
+      '<button class="row" data-act="icon-change" data-arg="' + app + '">' +
+      '<span class="icon-preview">' + (state.customIcons[app]
+        ? '<img src="' + state.customIcons[app] + '" alt="">' : appIconSvg(app)) + '</span>' +
+      '<span class="grow"><div>' + APPS[app].name + '</div>' +
+      '<div class="sub">' + (state.customIcons[app] ? '自定义图片 · 点击更换' : '默认图标 · 点击换图') + '</div></span>' +
+      (state.customIcons[app]
+        ? '<span data-act="icon-reset-one" data-arg="' + app + '" style="color:var(--accent);padding:8px">恢复</span>' : '') +
+      '<span class="chev">›</span></button>').join('') + '</div>' +
+    '<button class="btn secondary" data-act="icons-reset-all">全部恢复默认图标</button></div>';
+  },
   wallpaper(){
     return navbar('壁纸') + '<div class="scroll">' +
     '<div style="height:340px;border-radius:24px;margin-bottom:16px;background:' +
@@ -683,7 +773,7 @@ PAGES.settings = {
   api(){
     const a = state.api;
     return navbar('API') + '<div class="scroll">' +
-    '<div class="group-title">聊天 / 动态（默认）</div>' +
+    '<div class="group-title">TALk / LIVE（默认）</div>' +
     field('api-base','接口地址（OpenAI 兼容，如 https://api.example.com/v1）', a.chat.base, 'inputmode="url" autocapitalize="off"') +
     field('api-model','模型', a.chat.model, 'autocapitalize="off"') +
     '<div class="field"><label>密钥（默认仅本次会话使用）</label>' +
@@ -859,7 +949,7 @@ function itemCell(it){
 /* ---------- Chat ---------- */
 PAGES.chat = {
   home(){
-    if (!state.chars.length) return navbar('聊天') + '<div class="scroll">' +
+    if (!state.chars.length) return navbar('TALk') + '<div class="scroll">' +
       '<div class="empty"><span class="big">💬</span>还没有角色。<br>' +
       '<button data-act="char-new" style="color:var(--accent)">先添加一位角色</button></div></div>';
     const rows = state.chars.map(c => {
@@ -867,8 +957,8 @@ PAGES.chat = {
       const last = msgs[msgs.length - 1];
       return { c, last, unread: state.unread[c.id] || 0 };
     }).sort((a,b) => (b.last?.at || 0) - (a.last?.at || 0));
-    return navbar('聊天') + '<div class="scroll" style="padding-left:0;padding-right:0">' +
-    '<div class="large-title" style="padding:0 16px">聊天</div><div class="group" style="border-radius:0">' +
+    return navbar('TALk') + '<div class="scroll" style="padding-left:0;padding-right:0">' +
+    '<div class="large-title" style="padding:0 16px">TALk</div><div class="group" style="border-radius:0">' +
     rows.map(({c,last,unread}) =>
       '<button class="row" data-act="chat-open" data-arg="' + c.id + '">' + avatarHtml(c) +
       '<span class="grow"><div style="display:flex;justify-content:space-between"><b>' + esc(c.name) + '</b>' +
@@ -879,7 +969,7 @@ PAGES.chat = {
   },
   thread(p){
     const c = charById(p.charId);
-    if (!c) return navbar('聊天') + '<div class="scroll"><div class="empty">角色不存在</div></div>';
+    if (!c) return navbar('TALk') + '<div class="scroll"><div class="empty">角色不存在</div></div>';
     const msgs = state.chats[c.id] || [];
     let lastDay = '';
     const body = msgs.map(m => {
@@ -1157,8 +1247,8 @@ function fictionalMap(){
 PAGES.feed = {
   home(){
     const posts = state.posts.slice().sort((a,b) => b.at - a.at);
-    return navbar('动态', { action:{ label:'＋', act:'post-new' } }) +
-    '<div class="scroll"><div class="large-title">动态</div>' +
+    return navbar('LIVE', { action:{ label:'＋', act:'post-new' } }) +
+    '<div class="scroll"><div class="large-title">LIVE</div>' +
     (state.chars.length ? '<button class="btn secondary" style="margin-bottom:14px" data-act="post-char">看看角色有没有发动态</button>' : '') +
     (posts.length ? posts.map(postHtml).join('')
       : '<div class="empty"><span class="big">🌀</span>还没有动态。点右上角发第一条，或等角色分享生活。</div>') +
@@ -1166,7 +1256,7 @@ PAGES.feed = {
   },
   profile(p){
     const person = personById(p.id);
-    if (!person) return navbar('动态') + '<div class="scroll"><div class="empty">不存在</div></div>';
+    if (!person) return navbar('LIVE') + '<div class="scroll"><div class="empty">不存在</div></div>';
     const posts = state.posts.filter(x => x.authorId === p.id).sort((a,b) => b.at - a.at);
     return navbar(person.name || '主页') + '<div class="scroll">' +
     '<div style="text-align:center;margin:10px 0 18px">' + avatarHtml(person,'big') +
@@ -1230,8 +1320,8 @@ PAGES.shop = {
     const list = CAT.products.filter(p =>
       (ui.shopCat === '全部' || p.cat === ui.shopCat) && (!q || p.name.toLowerCase().includes(q)));
     const n = cartCount(ui.cartShop);
-    return navbar('购物', { action:{ label:'订单', act:'orders-open', arg:'shopping' } }) +
-    '<div class="scroll"><div class="large-title">购物 <span class="sim-tag">模拟</span></div>' +
+    return navbar('MALL', { action:{ label:'订单', act:'orders-open', arg:'shopping' } }) +
+    '<div class="scroll"><div class="large-title">MALL <span class="sim-tag">模拟</span></div>' +
     '<input class="searchbar" placeholder="搜索商品" value="' + esc(ui.shopQ || '') + '" data-input="shop-search">' +
     '<div class="chips">' + CAT.shopCategories.map(c =>
       '<button class="chip ' + (ui.shopCat===c?'on':'') + '" data-act="shop-cat" data-arg="' + c + '">' + c + '</button>').join('') + '</div>' +
@@ -1244,7 +1334,7 @@ PAGES.shop = {
   },
   product(p){
     const prod = CAT.products.find(x => x.id === p.id);
-    if (!prod) return navbar('购物') + '<div class="scroll"><div class="empty">商品不存在</div></div>';
+    if (!prod) return navbar('MALL') + '<div class="scroll"><div class="empty">商品不存在</div></div>';
     const spec = ui.spec || prod.specs[0];
     return navbar('商品详情') + '<div class="scroll">' +
     '<div style="height:220px;border-radius:18px;background:linear-gradient(145deg,#eef3f9,#f6eef4);display:grid;place-items:center;font-size:96px;margin-bottom:16px">' + prod.emoji + '</div>' +
@@ -1284,8 +1374,8 @@ PAGES.food = {
   home(){
     const list = CAT.shops.filter(s => ui.foodCat === '全部' || s.cat === ui.foodCat);
     const n = cartCount(ui.cartFood.items);
-    return navbar('外卖', { action:{ label:'订单', act:'orders-open', arg:'food' } }) +
-    '<div class="scroll"><div class="large-title">外卖 <span class="sim-tag">模拟</span></div>' +
+    return navbar('饭点', { action:{ label:'订单', act:'orders-open', arg:'food' } }) +
+    '<div class="scroll"><div class="large-title">饭点 <span class="sim-tag">模拟</span></div>' +
     '<div class="chips">' + CAT.foodCategories.map(c =>
       '<button class="chip ' + (ui.foodCat===c?'on':'') + '" data-act="food-cat" data-arg="' + c + '">' + c + '</button>').join('') +
       '</div>' +
@@ -1300,7 +1390,7 @@ PAGES.food = {
   },
   store(p){
     const s = CAT.shops.find(x => x.id === p.id);
-    if (!s) return navbar('外卖') + '<div class="scroll"><div class="empty">店铺不存在</div></div>';
+    if (!s) return navbar('饭点') + '<div class="scroll"><div class="empty">店铺不存在</div></div>';
     return navbar(s.name) + '<div class="scroll">' +
     '<p style="color:var(--muted)">★ ' + s.rating + ' · 约 ' + s.eta + ' 分钟送达 · 配送费 ' + money(s.fee) +
     ' <span class="sim-tag">模拟店铺</span></p>' +
@@ -1343,7 +1433,7 @@ function etaText(min){ return min >= 1440 ? Math.round(min/1440) + ' 天' : min 
 function ordersPage(kind){
   const list = state.orders.filter(o => o.kind === kind).sort((a,b) => b.createdAt - a.createdAt);
   const steps = kind === 'food' ? ['已接单','制作中','配送中','已送达'] : ['已下单','打包中','配送中','已签收'];
-  return navbar(kind === 'food' ? '外卖订单' : '购物订单') + '<div class="scroll">' +
+  return navbar(kind === 'food' ? '饭点订单' : 'MALL 订单') + '<div class="scroll">' +
   (list.length ? list.map(o => {
     const status = C.orderStatus(o, now());
     const idx = steps.indexOf(status);
@@ -1373,7 +1463,7 @@ function checkoutSheet(kind){
     });
     total = items.reduce((s,i) => s + i.price * i.qty, 0);
     eta = Math.max(...items.map(i => i.eta));
-    shopName = 'ayan 购物（模拟）';
+    shopName = 'MALL（模拟）';
   } else {
     const s = CAT.shops.find(x => x.id === ui.cartFood.shopId);
     items = Object.entries(ui.cartFood.items).map(([key, qty]) => {
@@ -1502,6 +1592,15 @@ const ACTIONS = {
   'set-worldbooks': () => push('worldbooks'),
   'set-presets': () => push('presets'),
   'set-wallpaper': () => push('wallpaper'),
+  'set-icons': () => push('icons'),
+  'icon-change': app => pickImage(dataUrl => {
+    state.customIcons[app] = dataUrl; save(); render(); renderDesktop(); toast(APPS[app].name + ' 图标已更换');
+  }, 400),
+  'icon-reset-one': (app, el, e) => { e.stopPropagation();
+    delete state.customIcons[app]; save(); render(); renderDesktop(); },
+  'icons-reset-all': () => confirmSheet('恢复默认图标', '将清除全部自定义图标图片，回到韩风灰调默认套装。', '全部恢复', () => {
+    state.customIcons = {}; save(); render(); renderDesktop();
+  }),
   'set-api': () => push('api'),
   'set-backup': () => push('backup'),
   'wallet-init': () => {
