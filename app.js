@@ -167,7 +167,8 @@ function openApp(app, page, params){
   navStack = [{ app, page: page || 'home', params: params || {} }];
   win.hidden = false;
   if (wasHidden){ win.classList.remove('closing'); win.classList.add('opening');
-    setTimeout(() => win.classList.remove('opening'), 340); }
+    setTimeout(() => { win.classList.remove('opening');
+      if (!win.hidden) document.body.classList.add('app-open'); }, 340); }
   render();
 }
 function push(page, params){
@@ -182,6 +183,8 @@ function goBack(){
 }
 function closeApp(){
   const win = $('#app-window');
+  document.body.classList.remove('app-open');
+  win.style.top = ''; win.style.height = ''; win.style.bottom = '';
   win.classList.add('closing');
   setTimeout(() => { win.hidden = true; win.classList.remove('closing'); navStack = []; renderDesktop(); }, 240);
 }
@@ -289,7 +292,18 @@ if (window.visualViewport){
     const vv = window.visualViewport;
     document.documentElement.style.setProperty('--vvh', vv.height + 'px');
     const win = $('#app-window');
-    if (!win.hidden) win.style.height = vv.height + 'px';
+    if (!win.hidden){
+      // Pin the window to the visual viewport so the composer stays above the
+      // keyboard. Wallpaper is hidden while an app is open (body.app-open),
+      // so the area below the shrunken window shows plain app background
+      // instead of leaking the custom wallpaper above the keyboard.
+      win.style.top = vv.offsetTop + 'px';
+      win.style.bottom = 'auto';
+      win.style.height = vv.height + 'px';
+      const focused = document.activeElement;
+      if (focused && /INPUT|TEXTAREA/.test(focused.tagName))
+        setTimeout(() => focused.scrollIntoView({ block:'nearest' }), 60);
+    }
   };
   window.visualViewport.addEventListener('resize', onVV);
   window.visualViewport.addEventListener('scroll', onVV);

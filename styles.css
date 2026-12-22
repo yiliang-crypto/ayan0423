@@ -212,3 +212,10 @@ body.editing .app-icon .glyph{animation:wiggle .25s infinite alternate}
 }
 </style>
 .map-canvas{position:absolute;inset:0;transform-origin:center;will-change:transform}
+
+/* While an app is open the desktop wallpaper must never show through,
+   e.g. in the gap the keyboard leaves when the window shrinks to the
+   visual viewport. */
+body.app-open{background:var(--bg)}
+body.app-open #wallpaper{visibility:hidden}
+body.app-open #desktop{visibility:hidden}
