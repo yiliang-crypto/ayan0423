@@ -508,3 +508,11 @@ body.app-open #desktop{visibility:hidden}
 .food-rider small{color:#8a7a63;line-height:1.5}
 .food-cancel{display:block;width:100%;background:#fff;color:#d92d20;border:1.5px solid #f3c6c1;
   border-radius:12px;padding:15px;font-weight:700;margin-top:20px}
+
+/* 饭点 shop/dish management */
+.food-manage-entry{display:block;width:calc(100% - 32px);margin:16px 16px 0;background:#16130f;color:#fdf6ec;
+  border-radius:18px;padding:15px;font-weight:800;letter-spacing:1px}
+.food-img{object-fit:cover}
+.food-cell-emoji.food-img{width:104px;height:104px;border-radius:16px;display:block;margin:14px auto 0}
+.food-dish-emoji.food-img{width:210px;height:250px;border-radius:22px 22px 0 0}
+.food-line-emoji.food-img{width:64px;height:64px;border-radius:14px;flex:none}
