@@ -516,3 +516,5 @@ body.app-open #desktop{visibility:hidden}
 .food-cell-emoji.food-img{width:104px;height:104px;border-radius:16px;display:block;margin:14px auto 0}
 .food-dish-emoji.food-img{width:210px;height:250px;border-radius:22px 22px 0 0}
 .food-line-emoji.food-img{width:64px;height:64px;border-radius:14px;flex:none}
+.food-manage-entry{display:block;width:auto;margin:14px auto 0;background:none;color:#a2937a;
+  border:1px solid #e0d2b8;border-radius:18px;padding:8px 18px;font-weight:600;letter-spacing:.5px;font-size:13.5px;min-height:38px}

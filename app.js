@@ -1604,7 +1604,6 @@ PAGES.food = {
       '<div class="food-tabs">' + CAT.foodCategories.map(c =>
         '<button class="food-tab' + (ui.foodCat === c ? ' on' : '') + '" data-act="food-cat" data-arg="' + c + '">' +
         (c === '全部' ? 'FOR YOU' : c) + '</button>').join('') + '</div>' +
-      '<button class="food-manage-entry" data-act="food-manage">＋ 店铺 / 餐品管理</button>' +
       (active ? '<button class="food-live" data-act="food-status" data-arg="' + active.id + '">' +
         '<span class="food-live-dot"></span><span class="grow"><b>' + esc(active.shopName) + ' · ' +
         C.orderStatus(active, now()) + '</b><small>点开看出餐 / 送餐进度</small></span><span>›</span></button>' : '') +
@@ -1616,6 +1615,7 @@ PAGES.food = {
         foodVisual(s, 'food-cell-emoji') +
         '<span class="food-plus">›</span></div>').join('') + '</div>' +
       '<p class="food-note">模拟店铺 · 虚拟钱包支付 · 不会真实配送</p>' +
+      '<button class="food-manage-entry" data-act="food-manage">店铺 / 餐品管理 ›</button>' +
     '</div>' + foodCartFab() + '</div>';
   },
   store(p){
