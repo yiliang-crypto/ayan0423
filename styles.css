@@ -327,3 +327,29 @@ body.app-open #desktop{visibility:hidden}
 .mall-cta{display:block;width:100%;background:#111;color:#fff;border-radius:28px;padding:16px;
   font-family:"Arial Narrow","PingFang SC",sans-serif;font-weight:800;letter-spacing:1.5px;font-size:17px}
 .mall-cta.ghost{background:transparent;color:#111;border:2px solid #111;margin-top:11px}
+
+/* MALL fixes: banner above cards, scroll area can shrink, wallet in MALL */
+.scroll{min-height:0}
+.mall-photo{z-index:0}
+.mall-banner{z-index:6}
+.mall-wallet-scroll .group-title{color:#8e8e96}
+.mall-wallet-scroll .empty{color:#8e8e96}
+
+/* MALL product management */
+.mall-manage-btn{background:#e9e9ec;color:#111;border-radius:18px;padding:7px 14px;font-weight:700;font-size:13.5px;min-height:36px}
+.mall-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.mall-mini{background:#26262b;color:#fff;border-radius:16px;padding:8px 14px;font-size:13.5px;font-weight:600;min-height:38px;flex:none}
+.mall-mini.danger{color:#ff6b60}
+.mall-custom-tag{background:#ff6a00;color:#111;font-size:11px;border-radius:8px;padding:2px 7px;vertical-align:2px}
+.mall-line.dim{opacity:.55}
+.mall-form{background:#efece8;color:#111;border-radius:26px;padding:20px 18px}
+.mall-form .field label{color:#6e6a61}
+.mall-form input,.mall-form textarea,.mall-form select{background:#fff;color:#111;border:1px solid #ddd8cf}
+.mall-form-photo{position:relative;border-radius:20px;overflow:hidden;aspect-ratio:1.15;background:#26262b;
+  display:grid;place-items:center;cursor:pointer;margin-bottom:14px}
+.mall-form-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.mall-form-photo span{font-size:84px}
+.mall-form-photo-tip{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:2;
+  background:rgba(10,10,12,.72);color:#fff;border-radius:16px;padding:7px 16px;font-size:13.5px;white-space:nowrap}
+.mall-form .mall-mini{margin-bottom:14px}
+.mall-cta.danger{background:#fff;color:#d92d20;border:2px solid #f3c6c1;margin-top:11px}
