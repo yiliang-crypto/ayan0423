@@ -884,3 +884,8 @@ body.app-open #desktop{visibility:hidden}
 .talk-head-btn svg{width:24px;height:24px}
 .snap-own-note{flex:1;color:rgba(255,255,255,.75);font-size:14.5px;padding-left:6px}
 .snap-delete{color:#ff8fa3;font-weight:700;min-height:44px;padding:0 10px}
+
+/* GM 悬浮按钮 */
+.gm-fab{position:fixed;right:16px;bottom:calc(var(--sab) + 92px);z-index:40;
+  width:52px;height:52px;min-height:52px;border-radius:50%;background:#141416;color:#fff;
+  font-weight:800;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.28)}
