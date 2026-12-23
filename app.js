@@ -241,6 +241,7 @@ function toast(msg){
 function sheet(html){
   $('#sheet-root').innerHTML = '<div class="sheet-backdrop" data-act="sheet-bg"><div class="sheet" role="dialog">' +
     '<div class="grab"></div>' + html + '</div></div>';
+  restoreFormDrafts($('#sheet-root'));
 }
 function closeSheet(){ $('#sheet-root').innerHTML = ''; }
 function confirmSheet(title, body, okLabel, onOk){
@@ -262,6 +263,68 @@ const ui = { cartShop:{}, cartFood:{ shopId:null, items:{} }, quote:null, drafts
   calMonth:null, calSel:null, albumPick:null, realityId:null, shopCat:'全部', foodCat:'全部',
   invFilter:'全部', editing:false };
 function currentView(){ return navStack[navStack.length-1]; }
+/* 表单草稿：切出去复制内容再回来，未保存的输入不丢失（密钥类不存） */
+const formDrafts = (() => {
+  try { return JSON.parse(localStorage.getItem('ayan-form-drafts') || '{}'); }
+  catch(e){ return {}; }
+})();
+function persistFormDrafts(){
+  try { localStorage.setItem('ayan-form-drafts', JSON.stringify(formDrafts)); } catch(e){}
+}
+function draftKeyFor(el){
+  if (!el.id || el.type === 'password' || el.type === 'file') return null;
+  if (/key|password|token/i.test(el.id)) return null;
+  if (el.id === 'chat-input' || el.id.startsWith('live-') || el.dataset.input) return null;
+  if (el.closest('#sheet-root')){
+    const title = (document.querySelector('#sheet-root h2') || {}).textContent || '';
+    return 'sheet:' + title + ':' + el.id;
+  }
+  const v = currentView();
+  if (!v) return null;
+  const pid = (v.params && (v.params.charId || v.params.id)) || '';
+  return v.app + ':' + v.page + ':' + pid + ':' + el.id;
+}
+function captureFormDraft(el){
+  const key = draftKeyFor(el);
+  if (!key) return;
+  formDrafts[key] = el.type === 'checkbox' ? el.checked : el.value;
+  persistFormDrafts();
+}
+function restoreFormDrafts(root){
+  if (!root) return;
+  root.querySelectorAll('input[id],textarea[id],select[id]').forEach(el => {
+    const key = draftKeyFor(el);
+    if (key && key in formDrafts){
+      if (el.type === 'checkbox') el.checked = !!formDrafts[key];
+      else el.value = formDrafts[key];
+    }
+  });
+}
+function clearFormDrafts(prefix){
+  Object.keys(formDrafts).forEach(k => {
+    if (!prefix || k.startsWith(prefix)) delete formDrafts[k];
+  });
+  persistFormDrafts();
+}
+document.addEventListener('input', e => {
+  if (e.target.matches && e.target.matches('input,textarea,select')) captureFormDraft(e.target);
+});
+document.addEventListener('change', e => {
+  if (e.target.matches && e.target.matches('input,textarea,select')) captureFormDraft(e.target);
+});
+document.addEventListener('click', e => {
+  const btn = e.target.closest && e.target.closest('button');
+  if (!btn) return;
+  if (/保存|发布|确认|创建|完成|添加/.test(btn.textContent || '')){
+    const inSheet = !!btn.closest('#sheet-root');
+    const v = currentView();
+    setTimeout(() => {
+      if (inSheet && !document.querySelector('#sheet-root .sheet')) clearFormDrafts('sheet:');
+      if (!inSheet && v) clearFormDrafts(v.app + ':' + v.page + ':');
+    }, 350);
+  }
+});
+
 function openApp(app, page, params){
   const win = $('#app-window');
   const wasHidden = win.hidden;
@@ -303,6 +366,7 @@ function render(restoreScroll){
   C.advanceOrders(state, now());
   const fn = (PAGES[v.app] || {})[v.page] || PAGES[v.app].home;
   $('#app-root').innerHTML = fn(v.params || {});
+  restoreFormDrafts($('#app-root'));
   const sc = $('.scroll');
   if (sc){
     if (restoreScroll && scrollMemory[v.app + ':' + v.page] != null) sc.scrollTop = scrollMemory[v.app + ':' + v.page];
@@ -3926,8 +3990,8 @@ function normalizePreset(raw, fallbackName){
 /* ---------- actions ---------- */
 const ACTIONS = {
   'back': () => goBack(),
-  'sheet-close': () => closeSheet(),
-  'sheet-bg': (arg, el, e) => { if (e.target.classList.contains('sheet-backdrop')) closeSheet(); },
+  'sheet-close': () => { clearFormDrafts('sheet:'); closeSheet(); },
+  'sheet-bg': (arg, el, e) => { if (e.target.classList.contains('sheet-backdrop')){ clearFormDrafts('sheet:'); closeSheet(); } },
   'guide-dismiss': () => { state.guideDismissed = true; save(); closeSheet(); },
   /* contacts */
   'char-new': () => { if (currentView()?.app === 'contacts') push('charEdit', {}); else openApp('contacts','charEdit',{}); },
@@ -4040,6 +4104,10 @@ const ACTIONS = {
     if (!model) return;
     if (scope === 'reality') state.api.reality.model = model;
     else state.api.chat.model = model;
+    Object.keys(formDrafts).forEach(k => {
+      if (k.endsWith(':api-model') || k.endsWith(':api-rmodel')) delete formDrafts[k];
+    });
+    persistFormDrafts();
     closeSheet(); save(); render(); toast('已选择模型 ' + model);
   },
   'api-model-manual': scope => {
