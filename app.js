@@ -1758,14 +1758,25 @@ const TALK_ACTIONS = {
     toast('看看 ' + c.name + ' 有没有发快拍…');
     try {
       const raw = await callAI('chat', c.id, null,
-        '以角色身份发一条 24 小时快拍：只写快拍上的短文字，一句，不超过 40 字，贴合性格与作息。私聊内容保密。');
+        '现在不是聊天，不要续写对话、不要回应任何人。以角色身份发一条 24 小时快拍（类似 Instagram 限时动态）。' +
+        '只输出一个 JSON 对象，不要 Markdown、不要解释：{"scene":"快拍照片的画面描述，一句，不超过60字",' +
+        '"caption":"快拍上配的短文字，一句，不超过40字，贴合性格与当前作息"}。' +
+        '不要写角色名，不要提私聊内容。');
       const { visible } = C.splitMachineEvents(raw);
-      if (visible){
-        talkState().snaps.push({ id: C.uid('snap'), charId: c.id,
-          text: visible.slice(0, 80), image: '', at: now(),
-          expiresAt: now() + 24 * 3600000, seen: false });
-        save(); render(); toast(c.name + ' 发了快拍');
+      let scene = '', caption = '';
+      const m = visible.match(/\{[\s\S]*\}/);
+      if (m){ try { const o = JSON.parse(m[0]);
+        scene = String(o.scene || ''); caption = String(o.caption || ''); } catch(e){} }
+      if (!caption){
+        caption = visible.replace(/\*\*/g, '').replace(/^[\s\S]*?快拍[》】\]]?\s*/, '')
+          .replace(new RegExp('^' + c.name + '[：:]\\s*'), '').trim().slice(0, 60);
       }
+      if (caption){
+        talkState().snaps.push({ id: C.uid('snap'), charId: c.id,
+          scene: scene.slice(0, 90), text: caption.slice(0, 60), image: '', at: now(),
+          expiresAt: now() + 24 * 3600000, seen: false, liked: false });
+        save(); render(); toast(c.name + ' 发了快拍');
+      } else toast('这次没生成出来，再试一次');
     } catch(e){ toast(e.message); }
   }
 };
@@ -1777,35 +1788,74 @@ function talkSnapViewer(charId){
   let idx = snaps.findIndex(s => !s.seen);
   if (idx < 0) idx = 0;
   const c = charById(charId);
+  document.querySelector('.snap-overlay')?.remove();
+  const overlay = document.createElement('div');
+  overlay.className = 'snap-overlay';
+  document.body.appendChild(overlay);
+  let timer = null, startedAt = 0, remaining = 5000;
+  const close = () => { clearTimeout(timer); overlay.remove(); render(); };
   const show = () => {
     const s = snaps[idx];
     s.seen = true; save();
-    sheet('<div class="talk-snap-view"><div class="talk-snap-progress">' +
-      snaps.map((x, i) => '<i class="' + (i <= idx ? 'on' : '') + '"></i>').join('') + '</div>' +
-      '<div class="talk-snap-who">' + avatarHtml(c, 'sm') + '<b>' + esc(c.name) + '</b>' +
-      '<span>' + liveRelTime(s.at) + '</span></div>' +
+    remaining = 5000;
+    overlay.innerHTML =
+      '<div class="snap-progress">' + snaps.map((x, i) =>
+        '<span><i class="' + (i < idx ? 'done' : i === idx ? 'playing' : '') + '"></i></span>').join('') + '</div>' +
+      '<div class="snap-head">' + avatarHtml(c, 'sm') + '<b>' + esc(c.name) + '</b>' +
+      '<span>' + liveRelTime(s.at) + '</span>' +
+      '<button class="snap-close" aria-label="关闭">✕</button></div>' +
+      '<div class="snap-body">' +
       (s.image ? '<img src="' + s.image + '" alt="">' : '') +
-      '<p>' + esc(s.text) + '</p>' +
-      '<div class="talk-snap-nav"><button data-act="talk-snap-prev">‹ 上一条</button>' +
-      '<button data-act="sheet-close">关闭</button>' +
-      '<button data-act="talk-snap-next">下一条 ›</button></div></div>');
-    clearTimeout(ui.snapTimer);
-    ui.snapTimer = setTimeout(() => {
-      if (idx < snaps.length - 1){ idx++; show(); } else { closeSheet(); render(); }
-    }, 5000);
+      (s.scene ? '<p class="snap-scene">[' + esc(s.scene) + ']</p>' : '') +
+      '<p class="snap-caption">' + esc(s.text) + '</p></div>' +
+      '<div class="snap-reply"><input placeholder="回复 ' + esc(c.name) + '…" id="snap-reply-input">' +
+      '<button class="snap-like' + (s.liked ? ' liked' : '') + '" aria-label="喜欢">' +
+      talkIcon('<path d="M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z"/>') +
+      '</button></div>' +
+      '<button class="snap-tap left" aria-label="上一条"></button>' +
+      '<button class="snap-tap right" aria-label="下一条"></button>';
+    const next = () => { if (idx < snaps.length - 1){ idx++; show(); } else close(); };
+    const prev = () => { if (idx > 0){ idx--; show(); } };
+    overlay.querySelector('.snap-close').onclick = close;
+    overlay.querySelector('.snap-tap.right').onclick = next;
+    overlay.querySelector('.snap-tap.left').onclick = prev;
+    overlay.querySelector('.snap-like').onclick = e => {
+      s.liked = !s.liked; save();
+      e.currentTarget.classList.toggle('liked', s.liked);
+    };
+    const input = overlay.querySelector('#snap-reply-input');
+    input.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      const text = input.value.trim();
+      if (!text) return;
+      talkMessages(charId).push({ id: C.uid('msg'), from: 'me', text,
+        quote: '快拍：' + s.text, at: now(), status: 'sent', eventId: C.uid('ev') });
+      talkMeta(charId).deleted = false;
+      save(); close(); toast('已回复到 Talk');
+      scheduleTalkReply(charId);
+    });
+    const pause = () => {
+      clearTimeout(timer);
+      remaining -= Date.now() - startedAt;
+      const bar = overlay.querySelector('.snap-progress i.playing');
+      if (bar) bar.style.animationPlayState = 'paused';
+    };
+    const resume = () => {
+      startedAt = Date.now();
+      const bar = overlay.querySelector('.snap-progress i.playing');
+      if (bar) bar.style.animationPlayState = 'running';
+      clearTimeout(timer);
+      timer = setTimeout(next, Math.max(300, remaining));
+    };
+    overlay.querySelectorAll('.snap-tap').forEach(el => {
+      el.addEventListener('pointerdown', pause);
+      el.addEventListener('pointerup', resume);
+      el.addEventListener('pointerleave', resume);
+    });
+    resume();
   };
-  ui.snapShow = show; ui.snapIdx = () => idx; ui.snapSet = i => { idx = i; };
-  ui.snapCount = snaps.length;
   show();
 }
-TALK_ACTIONS['talk-snap-prev'] = () => {
-  const i = Math.max(0, ui.snapIdx() - 1); ui.snapSet(i); ui.snapShow();
-};
-TALK_ACTIONS['talk-snap-next'] = () => {
-  const i = ui.snapIdx() + 1;
-  if (i >= ui.snapCount){ closeSheet(); render(); return; }
-  ui.snapSet(i); ui.snapShow();
-};
 
 /* ---------- Reality ---------- */
 function currentSession(){
