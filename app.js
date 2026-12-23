@@ -1156,15 +1156,36 @@ const TALK_INSTRUCTION = '你正在用 Talk 发即时消息。本次只扮演指
   '禁止决定收件人、修改钱包、替 User 发言。';
 
 /* ---------- Talk 页面（参考图：灰底 Home + 白卡；黑白气泡） ---------- */
+const talkIcon = paths =>
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+const TALK_ICONS = {
+  chat: talkIcon('<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.4 0-2.8-.3-4-.9L3 20l1-5.2a8.5 8.5 0 1 1 17-3.3Z"/>' +
+    '<circle cx="8.2" cy="11.5" r=".6" fill="currentColor"/><circle cx="12" cy="11.5" r=".6" fill="currentColor"/>' +
+    '<circle cx="15.8" cy="11.5" r=".6" fill="currentColor"/>'),
+  person: talkIcon('<circle cx="12" cy="8" r="3.6"/><path d="M5 20c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5"/>'),
+  contacts: talkIcon('<rect x="5" y="3.5" width="14" height="17" rx="2.5"/>' +
+    '<path d="M8.5 3.5v17"/><circle cx="14" cy="10" r="2.2"/><path d="M11 16.5c.7-1.6 1.7-2.3 3-2.3s2.3.7 3 2.3"/>'),
+  plus: talkIcon('<path d="M12 5v14M5 12h14"/>'),
+  avatar: talkIcon('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="2.8"/>' +
+    '<path d="M6.2 18.4c1.3-2.6 3.3-3.9 5.8-3.9s4.5 1.3 5.8 3.9"/>'),
+  image: talkIcon('<rect x="3.5" y="5" width="17" height="14" rx="2.5"/>' +
+    '<circle cx="9" cy="10" r="1.8"/><path d="m5 17.5 4.5-4.5 3 3L16 12l3 3"/>'),
+  smile: talkIcon('<circle cx="12" cy="12" r="8.5"/>' +
+    '<path d="M8.5 14.2c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"/>' +
+    '<circle cx="9" cy="9.8" r=".6" fill="currentColor"/><circle cx="15" cy="9.8" r=".6" fill="currentColor"/>'),
+  wallet: talkIcon('<rect x="3" y="6" width="18" height="13" rx="3"/>' +
+    '<path d="M3 9.5h18"/><circle cx="16.8" cy="14.5" r="1" fill="currentColor"/>')
+};
 function talkBottomNav(active){
   const item = (key, icon, label, act) =>
     '<button class="talk-nav-item' + (active === key ? ' on' : '') + '" data-act="' + act +
-    '" aria-label="' + label + '">' + icon + '</button>';
+    '" aria-label="' + label + '">' + icon + '<small>' + label + '</small></button>';
   return '<nav class="talk-bottomnav">' +
-    item('home', '💬', '聊天', 'talk-tab-home') +
-    item('me', '👤', '我的', 'talk-tab-me') +
-    item('contacts', '🧍', '联系人', 'talk-tab-contacts') +
-    '<button class="talk-nav-item" data-act="talk-new" aria-label="新建会话">＋</button></nav>';
+    item('home', TALK_ICONS.chat, '聊天', 'talk-tab-home') +
+    item('me', TALK_ICONS.person, '我的', 'talk-tab-me') +
+    item('contacts', TALK_ICONS.contacts, '联系人', 'talk-tab-contacts') +
+    item('new', TALK_ICONS.plus, '新建', 'talk-new') + '</nav>';
 }
 PAGES.chat = {
   home(){
@@ -1269,10 +1290,10 @@ PAGES.chat = {
       '<b>' + esc(state.user.name || '未命名') + '</b>' +
       '<small>' + esc(state.user.bio || '') + '</small></section>' +
       '<div class="talk-card talk-me-card">' +
-      '<button class="talk-me-row" data-act="talk-me-avatar"><span>👤</span>头像<span class="chev">›</span></button>' +
-      '<button class="talk-me-row" data-act="talk-me-bg"><span>🖼</span>聊天背景<span class="chev">›</span></button>' +
-      '<button class="talk-me-row" data-act="talk-stickers"><span>🧸</span>表情包（' + T.stickers.length + '）<span class="chev">›</span></button>' +
-      '<button class="talk-me-row" data-act="talk-wallet"><span>👛</span>钱包 · ' +
+      '<button class="talk-me-row" data-act="talk-me-avatar"><span class="talk-me-icon">' + TALK_ICONS.avatar + '</span>头像<span class="chev">›</span></button>' +
+      '<button class="talk-me-row" data-act="talk-me-bg"><span class="talk-me-icon">' + TALK_ICONS.image + '</span>聊天背景<span class="chev">›</span></button>' +
+      '<button class="talk-me-row" data-act="talk-stickers"><span class="talk-me-icon">' + TALK_ICONS.smile + '</span>表情包（' + T.stickers.length + '）<span class="chev">›</span></button>' +
+      '<button class="talk-me-row" data-act="talk-wallet"><span class="talk-me-icon">' + TALK_ICONS.wallet + '</span>钱包 · ' +
         esc(state.wallet.currency) + state.wallet.balance.toFixed(2) + '<span class="chev">›</span></button>' +
       '</div></div>' + talkBottomNav('me') + '</div>';
   },
