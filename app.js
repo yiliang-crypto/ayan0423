@@ -1197,7 +1197,7 @@ PAGES.chat = {
         '<span class="grow"><span class="talk-row-top"><b>' + esc(talkConvName(c.id)) + '</b>' +
         (c.meta.pinned ? '<i class="talk-pin">置顶</i>' : '') +
         (c.meta.muted ? '<i class="talk-pin">静音</i>' : '') +
-        '<span class="talk-row-time">' + (c.last ? fmtDay(c.last.at) + ' ' + fmtTime(c.last.at) : '') + '</span></span>' +
+        '<span class="talk-row-time">' + (c.last ? fmtDay(c.last.at) : '') + '</span></span>' +
         '<span class="talk-row-sub' + (draft ? ' draft' : '') + '">' + esc(summary) + '</span></span>' +
         (c.unread ? '<span class="talk-unread">' + c.unread + '</span>' : '') +
         '</button><button class="talk-row-menu" data-act="talk-conv-menu" data-arg="' + c.id +
@@ -1231,7 +1231,7 @@ PAGES.chat = {
       const day = new Date(m.at).toDateString();
       let sep = '';
       if (day !== lastDay){ lastDay = day;
-        sep = '<div class="time-sep">' + fmtDay(m.at) + ' ' + fmtTime(m.at) + '</div>'; }
+        sep = '<div class="time-sep">' + fmtDay(m.at) + '</div>'; }
       return sep + talkMsgHtml(m, convId);
     }).join('');
     const totalUnread = talkUnreadTotal();
@@ -1526,7 +1526,9 @@ function talkTransferSheet(convId, presetTo){
 const TALK_ACTIONS = {
   'talk-tab-home': () => { navStack = [{ app: 'chat', page: 'home', params: {} }]; render(); },
   'talk-tab-me': () => { navStack = [{ app: 'chat', page: 'me', params: {} }]; render(); },
-  'talk-tab-contacts': () => openApp('contacts'),
+  'talk-tab-contacts': () => {
+    navStack.push({ app: 'contacts', page: 'home', params: {} }); render();
+  },
   'talk-go-api': () => { closeSheet(); openApp('settings', 'api'); },
   'talk-retry-reply': convId => { ui.talkError = null; scheduleTalkReply(convId, true); render(); },
   'talk-new': () => {

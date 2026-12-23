@@ -60,8 +60,8 @@ body.editing .app-icon .glyph{animation:wiggle .25s infinite alternate}
 .row .sub{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .chev{color:#c7c7cc;font-size:15px}
 .avatar{width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:20px;
-  background:linear-gradient(145deg,#bcd3ee,#e8dff2);color:#445;overflow:hidden}
-.avatar img{width:100%;height:100%;object-fit:cover}
+  background:linear-gradient(145deg,#bcd3ee,#e8dff2);color:#445;overflow:hidden;position:relative}
+.avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;display:block}
 .avatar.big{width:76px;height:76px;font-size:34px}
 .avatar.sm{width:34px;height:34px;font-size:16px}
 .btn{display:block;width:100%;background:var(--accent);color:#fff;border-radius:12px;padding:13px;font-weight:600;text-align:center}
