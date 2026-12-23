@@ -502,7 +502,8 @@ function buildMessages(kind, charId, userText, extraSystem){
   msgs.push({ role:'system', content:
     '若本轮明确达成约定、完成礼物交接、或角色位置变化，可在回复末尾附一个 ```ayan-events 代码块，' +
     '内容为 JSON 数组，元素如 {"type":"appointment","date":"2026-12-24","time":"18:30","place":"弘大站3号口","title":"一起吃饭"}、' +
-    '{"type":"gift_received","item":"围巾","note":"赠言"}、{"type":"location","place":"弘大","mood":"开心","activity":"散步"}。' +
+    '{"type":"gift_received","item":"围巾","note":"赠言"}、{"type":"location","place":"弘大","mood":"开心","activity":"散步"}、' +
+    '{"type":"talk_message","charId":"角色ID","text":"到楼下了，带把伞"}（仅当剧情明确写出角色用 Talk 发了这条消息原文时；只是想发、删掉、当面说话不要写）。' +
     '只是提议、口头承诺或尚未发生的事不要写入。不要在正文里提及这个代码块。' });
   if (userText != null) msgs.push({ role:'user', content: userText });
   return { msgs, preset };
@@ -547,6 +548,10 @@ function applyWorldEvents(charId, visibleText, machineEvents, sourceRef, context
         { name: ev.item, source:'角色赠礼', giftFrom: charId, note: ev.note || '', sourceRef },
         'gift:' + sourceRef + ':' + ev.item);
       if (r.added) notes.push('已放入物品栏：' + ev.item);
+    }
+    if (ev.type === 'talk_message' && ev.charId && ev.text){
+      if (talkDeliverFromReality(ev, sourceRef))
+        notes.push(personName(ev.charId) + ' 在 Talk 发来一条消息');
     }
     if (ev.type === 'location' && charId){
       state.charStates[charId] = Object.assign({}, state.charStates[charId], {
@@ -975,103 +980,809 @@ function itemCell(it){
     esc(it.name) + (it.qty > 1 ? ' ×' + it.qty : '') + '</button>';
 }
 
-/* ---------- Chat ---------- */
+/* ================= Talk（原「聊天」入口） =================
+   单聊消息沿用 state.chats[charId]（共享记忆不变）；群聊/快拍/表情包/
+   转账/会话元数据在 state.talk。与 Live 私信完全独立。 */
+function talkState(){
+  if (!state.talk) state.talk = {
+    meta: {},            // convId -> {pinned,muted,draft,bg,markUnread,deleted}
+    groups: [],          // {id,name,avatar,memberIds,messages,createdAt}
+    stickers: [],        // {id,image,name,tags,fav,usedAt}
+    snaps: [],           // {id,charId,text,image,at,expiresAt,seen}
+    transfers: [],       // {id,from,to,amountCents,note,convId,status,at,expiresAt}
+    avatar: '', bg: '', deliveredEvents: [] };
+  return state.talk;
+}
+const talkMeta = id => (talkState().meta[id] = talkState().meta[id] || {});
+const talkGroup = id => talkState().groups.find(g => g.id === id);
+const isGroupConv = id => !!talkGroup(id);
+function talkMessages(convId){
+  if (isGroupConv(convId)) return talkGroup(convId).messages;
+  return state.chats[convId] = state.chats[convId] || [];
+}
+function talkConvName(convId){
+  const g = talkGroup(convId);
+  if (g) return g.name + '（' + (g.memberIds.length + 1) + '）';
+  const c = charById(convId);
+  return c ? (c.remark || c.name) : '未知';
+}
+function talkConvAvatar(convId, cls){
+  const g = talkGroup(convId);
+  if (g){
+    if (g.avatar) return '<span class="avatar ' + (cls || '') + '"><img src="' + g.avatar + '" alt=""></span>';
+    const first = charById(g.memberIds[0]) || { name: g.name };
+    return avatarHtml(first, cls);
+  }
+  return avatarHtml(charById(convId) || { name: '?' }, cls);
+}
+function talkSummary(m, convId){
+  if (!m) return '打个招呼吧';
+  let body;
+  if (m.transferId) body = '[转账]';
+  else if (m.sticker) body = '[表情包]';
+  else if (m.image) body = '[图片]';
+  else body = m.text || '';
+  if (isGroupConv(convId) && m.from !== 'me')
+    body = personName(m.from) + '：' + body;
+  return body;
+}
+function talkConversations(){
+  const T = talkState();
+  const list = [];
+  for (const c of state.chars){
+    const meta = T.meta[c.id] || {};
+    if (meta.deleted) continue;
+    const msgs = state.chats[c.id] || [];
+    list.push({ id: c.id, group: false, last: msgs[msgs.length - 1],
+      unread: (state.unread[c.id] || 0) + (meta.markUnread ? 1 : 0), meta });
+  }
+  for (const g of T.groups){
+    const meta = T.meta[g.id] || {};
+    if (meta.deleted) continue;
+    list.push({ id: g.id, group: true, last: g.messages[g.messages.length - 1],
+      unread: (meta.unread || 0) + (meta.markUnread ? 1 : 0), meta });
+  }
+  return list.sort((a, b) =>
+    (b.meta.pinned ? 1 : 0) - (a.meta.pinned ? 1 : 0) ||
+    (b.last?.at || 0) - (a.last?.at || 0));
+}
+function talkUnreadTotal(){
+  return talkConversations().reduce((n, c) => n + (c.meta.muted ? 0 : c.unread), 0);
+}
+/* ---- 转账：整数分、冻结/领取/退回/过期、幂等 ---- */
+function talkTransferCreate(from, to, amountYuan, note, convId){
+  const T = talkState();
+  const cents = Math.round(amountYuan * 100);
+  if (!(cents > 0)) return { error: '金额必须为正数' };
+  if (from === 'me'){
+    if (state.wallet.balance * 100 < cents) return { error: '余额不足' };
+    state.wallet.balance = Math.round((state.wallet.balance - cents / 100) * 100) / 100;
+    state.wallet.tx.unshift({ id: C.uid('tx'), at: now(), label: 'Talk 转账冻结 · ' + personName(to),
+      amount: -cents / 100 });
+  }
+  const tr = { id: C.uid('transfer'), from, to, amountCents: cents, note: note || '',
+    convId, status: 'pending', at: now(), expiresAt: now() + 24 * 3600000 };
+  T.transfers.push(tr);
+  talkMessages(convId).push({ id: C.uid('msg'), from: from === 'me' ? 'me' : from,
+    text: '', transferId: tr.id, at: now(), status: 'sent' });
+  save();
+  return { transfer: tr };
+}
+function talkTransferSettle(id, action){
+  const T = talkState();
+  const tr = T.transfers.find(x => x.id === id);
+  if (!tr || tr.status !== 'pending') return false;   // 幂等：重复点击/重放不重复结算
+  if (action === 'claim'){
+    tr.status = 'claimed';
+    if (tr.to === 'me'){
+      state.wallet.balance = Math.round((state.wallet.balance + tr.amountCents / 100) * 100) / 100;
+      state.wallet.tx.unshift({ id: C.uid('tx'), at: now(),
+        label: 'Talk 转账领取 · ' + personName(tr.from), amount: tr.amountCents / 100 });
+    } else {
+      state.wallet.tx.unshift({ id: C.uid('tx'), at: now(),
+        label: 'Talk 转账已领取 · ' + personName(tr.to), amount: 0 });
+    }
+  } else {
+    tr.status = action === 'expire' ? 'expired' : 'returned';
+    if (tr.from === 'me'){
+      state.wallet.balance = Math.round((state.wallet.balance + tr.amountCents / 100) * 100) / 100;
+      state.wallet.tx.unshift({ id: C.uid('tx'), at: now(),
+        label: 'Talk 转账' + (action === 'expire' ? '过期退回' : '退回') + ' · ' + personName(tr.to),
+        amount: tr.amountCents / 100 });
+    }
+  }
+  save();
+  return true;
+}
+function talkExpireTransfers(){
+  for (const tr of talkState().transfers)
+    if (tr.status === 'pending' && now() > tr.expiresAt) talkTransferSettle(tr.id, 'expire');
+}
+/* ---- AI 协议校验 ---- */
+function talkGraphemes(text){
+  try { return [...new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(text)].length; }
+  catch(e){ return [...text].length; }
+}
+function talkNarrationCheck(text, speakerName){
+  if (/^[（(*【]/.test(text)) return 'action-marker';
+  if (speakerName && text.startsWith(speakerName + '：')) return 'name-prefix';
+  if (speakerName && text.startsWith(speakerName + ':')) return 'name-prefix';
+  if (/(他|她)(心里|心中|暗想|犹豫|压下|故作|盯着|皱起|低头|转身|叹了口气)/.test(text)) return 'narration';
+  if (/\[(发送|发了|表情包|图片|转账)/.test(text)) return 'fake-media';
+  return null;
+}
+function talkValidate(raw, req){
+  let data;
+  try { data = JSON.parse(String(raw).replace(/^```(?:json)?\s*|\s*```$/g, '')); }
+  catch(e){ return { error: 'bad-json' }; }
+  if (!data || typeof data !== 'object') return { error: 'bad-json' };
+  if (Object.keys(data).sort().join(',') !== 'messages,requestId,version')
+    return { error: 'extra-fields' };
+  if (data.version !== 1 || data.requestId !== req.requestId) return { error: 'id-mismatch' };
+  if (!Array.isArray(data.messages) || data.messages.length > req.limits.bubbles)
+    return { error: 'too-many' };
+  let total = 0;
+  for (const m of data.messages){
+    if (!m || typeof m !== 'object') return { error: 'bad-item' };
+    const keys = Object.keys(m).sort().join(',');
+    if (m.replyTo !== null && !req.allowedReplyIds.includes(m.replyTo))
+      return { error: 'bad-reply' };
+    if (m.type === 'text'){
+      if (keys !== 'replyTo,text,type') return { error: 'extra-fields' };
+      const text = typeof m.text === 'string' ? m.text.trim() : '';
+      if (!text || text.includes('\n')) return { error: 'bad-text' };
+      const len = talkGraphemes(text);
+      if (len > req.limits.perText) return { error: 'text-too-long' };
+      total += len;
+      const narr = talkNarrationCheck(text, req.speakerName);
+      if (narr) return { error: narr };
+      m.text = text;
+    } else if (m.type === 'sticker' || m.type === 'image'){
+      if (keys !== 'assetId,replyTo,type') return { error: 'extra-fields' };
+      const allowed = m.type === 'sticker' ? req.allowedStickers : req.allowedImages;
+      if (!allowed.some(a => a.id === m.assetId)) return { error: 'bad-asset' };
+    } else return { error: 'bad-type' };
+  }
+  if (total > req.limits.totalText) return { error: 'total-too-long' };
+  return { messages: data.messages };
+}
+const TALK_INSTRUCTION = '你正在用 Talk 发即时消息。本次只扮演指定发言者。只写对方会在手机上收到的内容。' +
+  '使用角色平时说话的口吻，可以省略主语、用短句、语气词、emoji，允许只回一个字。' +
+  '禁止旁白、舞台提示、动作描写、心理描写、环境描写、第三人称叙事，以及用括号、星号、方括号伪装这些内容。' +
+  '禁止在消息前添加角色名、时间、引号外壳。可以直接表达感受与生活事实。' +
+  '每条优先 2–24 个可见字符，硬上限 40 个。每轮最多 3 条，合计最多 80 个可见字符。可以不回复。' +
+  '只输出一个 JSON 对象：{"version":1,"requestId":"原样返回","messages":[{"type":"text","text":"…","replyTo":null}]}，' +
+  '表情包用 {"type":"sticker","assetId":"许可ID","replyTo":null}。不得输出解释、Markdown 或额外字段。' +
+  '禁止决定收件人、修改钱包、替 User 发言。';
+
+/* ---------- Talk 页面（参考图：灰底 Home + 白卡；黑白气泡） ---------- */
+function talkBottomNav(active){
+  const item = (key, icon, label, act) =>
+    '<button class="talk-nav-item' + (active === key ? ' on' : '') + '" data-act="' + act +
+    '" aria-label="' + label + '">' + icon + '</button>';
+  return '<nav class="talk-bottomnav">' +
+    item('home', '💬', '聊天', 'talk-tab-home') +
+    item('me', '👤', '我的', 'talk-tab-me') +
+    item('contacts', '🧍', '联系人', 'talk-tab-contacts') +
+    '<button class="talk-nav-item" data-act="talk-new" aria-label="新建会话">＋</button></nav>';
+}
 PAGES.chat = {
   home(){
-    if (!state.chars.length) return navbar('TALk') + '<div class="scroll">' +
-      '<div class="empty"><span class="big">💬</span>还没有角色。<br>' +
-      '<button data-act="char-new" style="color:var(--accent)">先添加一位角色</button></div></div>';
-    const rows = state.chars.map(c => {
-      const msgs = state.chats[c.id] || [];
-      const last = msgs[msgs.length - 1];
-      return { c, last, unread: state.unread[c.id] || 0 };
-    }).sort((a,b) => (b.last?.at || 0) - (a.last?.at || 0));
-    return navbar('TALk') + '<div class="scroll" style="padding-left:0;padding-right:0">' +
-    '<div class="large-title" style="padding:0 16px">TALk</div><div class="group" style="border-radius:0">' +
-    rows.map(({c,last,unread}) =>
-      '<button class="row" data-act="chat-open" data-arg="' + c.id + '">' + avatarHtml(c) +
-      '<span class="grow"><div style="display:flex;justify-content:space-between"><b>' + esc(c.name) + '</b>' +
-      '<span class="sub">' + (last ? fmtDay(last.at) : '') + '</span></div>' +
-      '<div class="sub">' + esc(last ? (last.text || '[图片]') : '打个招呼吧') + '</div></span>' +
-      (unread ? '<span style="background:var(--danger);color:#fff;border-radius:10px;min-width:20px;height:20px;display:grid;place-items:center;font-size:12px;padding:0 5px">' + unread + '</span>' : '') +
-      '</button>').join('') + '</div></div>';
+    talkState(); talkExpireTransfers();
+    const q = (ui.talkQuery || '').toLowerCase();
+    let convs = talkConversations();
+    if (q){
+      convs = convs.filter(c => {
+        if (talkConvName(c.id).toLowerCase().includes(q)) return true;
+        return talkMessages(c.id).some(m => (m.text || '').toLowerCase().includes(q));
+      });
+    }
+    const snapChars = [...new Set(talkState().snaps
+      .filter(s => s.expiresAt > now()).map(s => s.charId))];
+    const snapRow = snapChars.length && !q
+      ? '<div class="talk-snaps">' + snapChars.map(cid => {
+          const c = charById(cid); if (!c) return '';
+          const unseen = talkState().snaps.some(s => s.charId === cid && !s.seen && s.expiresAt > now());
+          return '<button class="talk-snap" data-act="talk-snap-open" data-arg="' + cid + '">' +
+            '<span class="talk-snap-ring' + (unseen ? ' unseen' : '') + '">' + avatarHtml(c) + '</span>' +
+            '<small>' + esc(c.name) + '</small></button>';
+        }).join('') + '</div>' : '';
+    const rows = convs.map(c => {
+      const draft = c.meta.draft;
+      const mention = c.group && c.last && (c.last.mentions || []).includes('user');
+      const summary = draft ? '草稿：' + draft
+        : mention ? '有人 @ 我' : talkSummary(c.last, c.id);
+      return '<div class="talk-row-wrap"><button class="talk-row" data-act="chat-open" data-arg="' + c.id + '">' +
+        talkConvAvatar(c.id) +
+        '<span class="grow"><span class="talk-row-top"><b>' + esc(talkConvName(c.id)) + '</b>' +
+        (c.meta.pinned ? '<i class="talk-pin">置顶</i>' : '') +
+        (c.meta.muted ? '<i class="talk-pin">静音</i>' : '') +
+        '<span class="talk-row-time">' + (c.last ? fmtDay(c.last.at) + ' ' + fmtTime(c.last.at) : '') + '</span></span>' +
+        '<span class="talk-row-sub' + (draft ? ' draft' : '') + '">' + esc(summary) + '</span></span>' +
+        (c.unread ? '<span class="talk-unread">' + c.unread + '</span>' : '') +
+        '</button><button class="talk-row-menu" data-act="talk-conv-menu" data-arg="' + c.id +
+        '" aria-label="会话操作">···</button></div>';
+    }).join('');
+    return '<div class="talk-page"><header class="talk-home-head">' +
+      '<button class="talk-back" data-act="back" aria-label="返回桌面">‹</button>' +
+      '<h1>Home</h1><span class="grow"></span>' +
+      '<button class="talk-head-btn" data-act="talk-snap-generate" aria-label="看看快拍">📷</button>' +
+      '<button class="talk-head-btn" data-act="talk-new" aria-label="新建会话">＋</button></header>' +
+      '<div class="scroll talk-scroll">' + snapRow +
+      '<div class="live-search-box standalone" style="margin:4px 16px 14px">' + LIVE_ICONS.search +
+      '<input placeholder="搜索联系人、群名或消息" value="' + esc(ui.talkQuery || '') +
+      '" data-input="talk-search"></div>' +
+      (convs.length ? '<div class="talk-card">' + rows + '</div>'
+        : '<div class="live-empty"><p>还没有聊天</p>' +
+          '<button class="live-primary" data-act="talk-new">从联系人发起聊天</button></div>') +
+      '</div>' + talkBottomNav('home') + '</div>';
   },
   thread(p){
-    const c = charById(p.charId);
-    if (!c) return navbar('TALk') + '<div class="scroll"><div class="empty">角色不存在</div></div>';
-    const msgs = state.chats[c.id] || [];
+    talkState(); talkExpireTransfers();
+    const convId = p.charId;
+    const g = talkGroup(convId);
+    const c = charById(convId);
+    if (!g && !c) return navbar('Talk') + '<div class="scroll"><div class="empty">会话不存在</div></div>';
+    const msgs = talkMessages(convId);
+    const meta = talkMeta(convId);
+    const bg = meta.bg || talkState().bg;
     let lastDay = '';
     const body = msgs.map(m => {
       const day = new Date(m.at).toDateString();
       let sep = '';
-      if (day !== lastDay){ lastDay = day; sep = '<div class="time-sep">' + fmtDay(m.at) + ' ' + fmtTime(m.at) + '</div>'; }
-      const me = m.from === 'me';
-      return sep + '<div class="msg-row ' + (me ? 'me' : '') + '">' +
-        (me ? '' : avatarHtml(c,'sm')) +
-        '<div><div class="bubble" data-act="msg-quote" data-arg="' + c.id + ':' + m.id + '">' +
-        (m.quote ? '<div class="quote">' + esc(m.quote) + '</div>' : '') +
-        (m.image ? '<img src="' + m.image + '" alt="图片">' : '') + esc(m.text || '') + '</div>' +
-        '<div class="msg-meta" style="text-align:' + (me?'right':'left') + '">' + fmtTime(m.at) +
-        (m.status === 'failed' ? ' · 发送失败 <button data-act="msg-retry" data-arg="' + c.id + ':' + m.id + '">重试</button>' : '') +
-        (m.status === 'sending' ? ' · 发送中…' : '') + '</div></div></div>';
+      if (day !== lastDay){ lastDay = day;
+        sep = '<div class="time-sep">' + fmtDay(m.at) + ' ' + fmtTime(m.at) + '</div>'; }
+      return sep + talkMsgHtml(m, convId);
     }).join('');
-    return navbar(c.name, { action:{ label:'资料', act:'char-open', arg:c.id } }) +
-    '<div class="scroll chat-scroll">' +
-    (msgs.length ? body : '<div class="empty">和 ' + esc(c.name) + ' 的第一句话，从这里开始。</div>') +
-    (ui.typing === c.id ? '<div class="typing">' + esc(c.name) + ' 正在输入…</div>' : '') +
-    '</div>' +
-    (ui.quote ? '<div style="padding:6px 16px;background:#eef2f8;font-size:13px;color:var(--muted)">引用：' +
-      esc(ui.quote.slice(0,60)) + ' <button data-act="quote-clear" style="color:var(--accent);min-height:28px">取消</button></div>' : '') +
-    '<div class="composer">' +
-      '<button class="round" data-act="chat-image" data-arg="' + c.id + '" aria-label="发送图片">＋</button>' +
-      '<textarea rows="1" placeholder="发消息" data-draft="chat-' + c.id + '" id="chat-input"></textarea>' +
-      '<button class="round send" data-act="chat-send" data-arg="' + c.id + '">↑</button></div>';
+    const totalUnread = talkUnreadTotal();
+    return '<div class="talk-page"><header class="talk-thread-head">' +
+      '<button class="talk-back-pill" data-act="back" aria-label="返回">' +
+      '<span>‹</span>' + (totalUnread ? '<i>' + totalUnread + '</i>' : '') + '</button>' +
+      '<button class="talk-thread-who" data-act="talk-conv-info" data-arg="' + convId + '">' +
+      talkConvAvatar(convId) + '<span class="talk-name-pill">' + esc(talkConvName(convId)) + ' ›</span></button>' +
+      '<button class="talk-head-btn" data-act="talk-conv-menu" data-arg="' + convId + '" aria-label="会话设置">🔔</button></header>' +
+      '<div class="scroll chat-scroll talk-thread-scroll"' +
+      (bg ? ' style="background:' + (bg.startsWith('data:') ? 'url(' + bg + ') center/cover' : bg) + '"' : '') + '>' +
+      (msgs.length ? body : '<div class="live-empty"><p>和 ' + esc(talkConvName(convId)) + ' 的第一句话，从这里开始。</p></div>') +
+      (ui.typing === convId ? '<div class="typing">正在输入…</div>' : '') +
+      (ui.talkError && ui.talkError.convId === convId
+        ? '<div class="talk-error">回复暂时不可用 <button data-act="talk-retry-reply" data-arg="' +
+          convId + '">点按重试</button></div>' : '') +
+      '</div>' +
+      (ui.quote ? '<div class="talk-quote-bar">引用：' + esc(ui.quote.slice(0, 60)) +
+        ' <button data-act="quote-clear">取消</button></div>' : '') +
+      '<div class="talk-composer">' +
+      '<button class="talk-attach" data-act="talk-attach" data-arg="' + convId + '" aria-label="更多">📎</button>' +
+      '<div class="talk-input-wrap"><textarea rows="1" placeholder="Enter your Message here" id="chat-input">' +
+      esc(meta.draft || '') + '</textarea>' +
+      '<button class="talk-send" data-act="chat-send" data-arg="' + convId + '" aria-label="发送">↑</button></div></div></div>';
+  },
+  me(){
+    talkState();
+    const T = talkState();
+    const avatar = T.avatar || state.user.avatar;
+    return '<div class="talk-page"><header class="talk-home-head">' +
+      '<button class="talk-back" data-act="back" aria-label="返回">‹</button><h1>我的</h1></header>' +
+      '<div class="scroll talk-scroll"><section class="talk-me-head">' +
+      '<span class="avatar big">' + (avatar ? '<img src="' + avatar + '" alt="">'
+        : esc((state.user.name || '?').slice(0, 1))) + '</span>' +
+      '<b>' + esc(state.user.name || '未命名') + '</b>' +
+      '<small>' + esc(state.user.bio || '') + '</small></section>' +
+      '<div class="talk-card talk-me-card">' +
+      '<button class="talk-me-row" data-act="talk-me-avatar"><span>👤</span>头像<span class="chev">›</span></button>' +
+      '<button class="talk-me-row" data-act="talk-me-bg"><span>🖼</span>聊天背景<span class="chev">›</span></button>' +
+      '<button class="talk-me-row" data-act="talk-stickers"><span>🧸</span>表情包（' + T.stickers.length + '）<span class="chev">›</span></button>' +
+      '<button class="talk-me-row" data-act="talk-wallet"><span>👛</span>钱包 · ' +
+        esc(state.wallet.currency) + state.wallet.balance.toFixed(2) + '<span class="chev">›</span></button>' +
+      '</div></div>' + talkBottomNav('me') + '</div>';
+  },
+  wallet(){
+    talkState(); talkExpireTransfers();
+    const filter = ui.talkWalletFilter || 'all';
+    const tx = state.wallet.tx.filter(t =>
+      filter === 'all' || (filter === 'in' ? t.amount > 0 : t.amount < 0));
+    return '<div class="talk-page"><header class="talk-home-head">' +
+      '<button class="talk-back" data-act="back" aria-label="返回">‹</button><h1>钱包</h1></header>' +
+      '<div class="scroll talk-scroll"><section class="talk-wallet-card">' +
+      '<small>虚拟余额</small><b>' + esc(state.wallet.currency) + state.wallet.balance.toFixed(2) + '</b>' +
+      '<button data-act="talk-transfer-new">转账</button></section>' +
+      '<div class="live-chips">' + [['all','全部'],['in','收入'],['out','支出']].map(([k, label]) =>
+        '<button class="' + (filter === k ? 'on' : '') + '" data-act="talk-wallet-filter" data-arg="' + k + '">' +
+        label + '</button>').join('') + '</div>' +
+      '<div class="talk-card">' + (tx.length ? tx.map(t =>
+        '<div class="talk-tx"><span class="grow"><b>' + esc(t.label) + '</b>' +
+        '<small>' + fmtDay(t.at) + ' ' + fmtTime(t.at) + '</small></span>' +
+        '<span class="' + (t.amount >= 0 ? 'in' : 'out') + '">' +
+        (t.amount >= 0 ? '+' : '') + t.amount.toFixed(2) + '</span></div>').join('')
+        : '<div class="live-empty"><p>还没有流水。</p></div>') + '</div>' +
+      '</div>' + talkBottomNav('me') + '</div>';
+  },
+  stickers(){
+    talkState();
+    const list = talkState().stickers.slice()
+      .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (b.usedAt || 0) - (a.usedAt || 0));
+    return '<div class="talk-page"><header class="talk-home-head">' +
+      '<button class="talk-back" data-act="back" aria-label="返回">‹</button><h1>表情包</h1>' +
+      '<span class="grow"></span><button class="talk-head-btn" data-act="talk-sticker-add">＋</button></header>' +
+      '<div class="scroll talk-scroll">' +
+      (list.length ? '<div class="talk-sticker-grid">' + list.map(s =>
+        '<div class="talk-sticker-cell"><img src="' + s.image + '" alt="' + esc(s.name || '') + '">' +
+        '<small>' + esc(s.name || '未命名') + (s.tags ? ' · ' + esc(s.tags) : '') + '</small>' +
+        '<div><button data-act="talk-sticker-fav" data-arg="' + s.id + '">' + (s.fav ? '★' : '☆') + '</button>' +
+        '<button data-act="talk-sticker-edit" data-arg="' + s.id + '">编辑</button>' +
+        '<button data-act="talk-sticker-delete" data-arg="' + s.id + '">删除</button></div></div>').join('') + '</div>'
+        : '<div class="live-empty"><p>还没有表情包。</p>' +
+          '<button class="live-primary" data-act="talk-sticker-add">从设备批量添加</button></div>') +
+      '</div>' + talkBottomNav('me') + '</div>';
   }
 };
-async function sendChat(charId, retryMsgId){
-  const msgs = state.chats[charId] = state.chats[charId] || [];
-  let mine;
-  if (retryMsgId){
-    mine = msgs.find(m => m.id === retryMsgId);
-    if (!mine) return;
-    mine.status = 'sending';
-  } else {
-    const input = $('#chat-input');
-    const text = (input ? input.value : '').trim();
-    if (!text && !ui.pendingImage) return;
-    if (!requireSetup('chat')) return;
-    mine = { id: C.uid('msg'), from:'me', text, image: ui.pendingImage || '', at: now(),
-      quote: ui.quote || '', status:'sending' };
-    ui.pendingImage = ''; ui.quote = null;
-    if (input) input.value = '';
-    ui.drafts['chat-' + charId] = '';
-    msgs.push(mine);
-  }
-  ui.typing = charId; render();
-  try {
-    const raw = await callAI('chat', charId, mine.text || '[用户发来一张图片]',
-      '现在以角色本人身份回复。自然短消息，可用换行分条（每行一条）。不要旁白、心理分析或大段动作描写。');
-    const { visible, events } = C.splitMachineEvents(raw);
-    mine.status = 'sent';
-    const parts = visible.split(/\n+/).map(s => s.trim()).filter(Boolean).slice(0, 6);
-    for (const part of parts){
-      msgs.push({ id: C.uid('msg'), from: charId, text: part, at: now(), status:'sent' });
-      const notes = applyWorldEvents(charId, part, [], mine.id, mine.text);
-      notes.forEach(n => toast(n));
+function talkMsgHtml(m, convId){
+  const me = m.from === 'me';
+  const g = talkGroup(convId);
+  const sender = me ? null : charById(m.from);
+  let inner = '';
+  if (m.quote) inner += '<div class="quote">' + esc(m.quote) + '</div>';
+  if (m.transferId){
+    const tr = talkState().transfers.find(x => x.id === m.transferId);
+    if (tr){
+      const statusText = { pending: '待领取', claimed: '已领取', returned: '已退回', expired: '已过期' }[tr.status];
+      const canAct = tr.status === 'pending' && tr.to === 'me';
+      inner += '<div class="talk-transfer"><div class="talk-transfer-amount">' +
+        esc(state.wallet.currency) + (tr.amountCents / 100).toFixed(2) + '</div>' +
+        '<div>转账给 ' + esc(tr.to === 'me' ? '我' : personName(tr.to)) +
+        (tr.note ? ' · ' + esc(tr.note) : '') + '</div><small>' + statusText + '</small>' +
+        (canAct ? '<div class="talk-transfer-btns">' +
+          '<button data-act="talk-transfer-claim" data-arg="' + tr.id + '">领取</button>' +
+          '<button data-act="talk-transfer-return" data-arg="' + tr.id + '">退回</button></div>' : '') +
+        '</div>';
     }
-    const notes = applyWorldEvents(charId, '', events, mine.id);
-    notes.forEach(n => toast(n));
-    maybeSummarize(charId);
-  } catch(e){
-    mine.status = 'failed';
-    toast(e.message);
+  } else if (m.sticker){
+    inner += '<img class="talk-sticker-msg" src="' + m.sticker + '" alt="表情包">';
+  } else if (m.image){
+    inner += '<img src="' + m.image + '" alt="图片">';
+    if (m.text) inner += esc(m.text);
+  } else inner += esc(m.text || '');
+  const meta = fmtTime(m.at) + (me
+    ? (m.status === 'failed' ? ' · 发送失败 <button data-act="msg-retry" data-arg="' + convId + ':' + m.id + '">重试</button>'
+      : m.status === 'sending' ? ' · 发送中…' : ' Read ✓✓')
+    : ' Delivered');
+  return '<div class="msg-row talk-msg ' + (me ? 'me' : '') + '">' +
+    '<div>' + (g && !me ? '<div class="talk-sender">' + esc(personName(m.from)) + '</div>' : '') +
+    '<div class="bubble talk-bubble' + (m.sticker ? ' sticker' : '') +
+    '" data-act="msg-quote" data-arg="' + convId + ':' + m.id + '">' + inner + '</div>' +
+    '<div class="msg-meta talk-meta" style="text-align:' + (me ? 'right' : 'left') + '">' + meta + '</div></div></div>';
+}
+
+/* ---------- Talk 发送与回复 ---------- */
+let talkReplyTimer = null, talkReplySeq = 0;
+function sendChat(convId, retryMsgId){
+  talkState();
+  const msgs = talkMessages(convId);
+  if (retryMsgId){
+    const mine = msgs.find(m => m.id === retryMsgId);
+    if (!mine) return;
+    mine.status = 'sending'; save(); render();
+    scheduleTalkReply(convId, true);
+    return;
   }
-  ui.typing = null;
-  const v = currentView();
-  if (v && v.app === 'chat' && v.page === 'thread') { v.params.scrollBottom = true; render(); }
-  else { state.unread[charId] = (state.unread[charId] || 0) + 1; renderDesktop(); }
+  const input = $('#chat-input');
+  const text = (input ? input.value : '').trim();
+  if (!text && !ui.pendingImage) return;
+  const cfg = apiConfig('chat');
+  if (!cfg.base || !cfg.model){
+    talkMeta(convId).draft = text; save();
+    sheet('<h2>还没有配置 API</h2><p style="line-height:1.65;color:var(--muted)">' +
+      '草稿已保留。配置好接口地址与模型后就能发送。</p>' +
+      '<button class="btn" data-act="talk-go-api">前往设置</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="sheet-close">稍后</button>');
+    return;
+  }
+  const mentions = [...text.matchAll(/@([^\s@]+)/g)]
+    .map(m => (state.chars.find(c => c.name === m[1]) || {}).id).filter(Boolean);
+  msgs.push({ id: C.uid('msg'), from: 'me', text, image: ui.pendingImage || '',
+    at: now(), quote: ui.quote || '', quoteId: ui.quoteId || null,
+    mentions, status: 'sent', eventId: C.uid('ev') });
+  ui.pendingImage = ''; ui.quote = null; ui.quoteId = null;
+  talkMeta(convId).draft = '';
+  if (input) input.value = '';
+  save(); render();
+  scheduleTalkReply(convId);
+}
+function scheduleTalkReply(convId, immediate){
+  clearTimeout(talkReplyTimer);
+  const seq = ++talkReplySeq;
+  talkReplyTimer = setTimeout(() => talkReply(convId, seq), immediate ? 100 : 1200);
+}
+function talkCandidates(convId, msgs){
+  const g = talkGroup(convId);
+  if (!g) return [convId];
+  const last = msgs[msgs.length - 1];
+  const mentioned = (last.mentions || []).filter(id => g.memberIds.includes(id));
+  const quoted = last.quoteId ? (msgs.find(m => m.id === last.quoteId) || {}).from : null;
+  const scored = g.memberIds.map(id => {
+    let score = Math.random() * 2;
+    if (mentioned.includes(id)) score += 10;
+    if (quoted === id) score += 6;
+    const c = charById(id);
+    if (c && last.text && (c.personality + c.job).split('').some(ch => last.text.includes(ch))) score += 1;
+    return { id, score };
+  }).sort((a, b) => b.score - a.score);
+  const count = mentioned.length ? Math.min(2, scored.length)
+    : Math.random() < 0.25 ? 1 : Math.min(2, scored.length);
+  return scored.slice(0, count).map(x => x.id);
+}
+async function talkReply(convId, seq){
+  const msgs = talkMessages(convId);
+  const g = talkGroup(convId);
+  const candidates = talkCandidates(convId, msgs);
+  let groupBudget = 5;
+  ui.talkError = null;
+  for (const speakerId of candidates){
+    if (seq !== talkReplySeq) return;   // 新消息取消过时回复
+    const c = charById(speakerId);
+    if (!c) continue;
+    ui.typing = convId;
+    const v = currentView();
+    if (v && v.app === 'chat') render(true);
+    const recent = msgs.slice(-14).map(m => ({
+      id: m.id, sender: m.from === 'me' ? 'user' : m.from,
+      text: m.transferId ? '[转账]' : m.sticker ? '[表情包]' : m.image ? '[图片]' : m.text }));
+    const req = { version: 1, requestId: C.uid('talk'),
+      mode: g ? 'group' : 'direct', speakerId, speakerName: c.name,
+      voice: [c.personality, c.speech].filter(Boolean).join('；'),
+      facts: [], recent,
+      allowedStickers: talkState().stickers.slice(0, 20)
+        .map(s => ({ id: s.id, meaning: s.tags || s.name || '' })),
+      allowedImages: [],
+      allowedReplyIds: msgs.slice(-6).map(m => m.id),
+      limits: { bubbles: Math.min(3, groupBudget), perText: 40, totalText: 80 } };
+    const prompt = TALK_INSTRUCTION + '\n本次请求：' + JSON.stringify(req) +
+      '\n角色设定：' + charCardText(c) +
+      (g ? '\n这是群聊「' + g.name + '」，成员：' + g.memberIds.map(personName).join('、') +
+        '。你只看到群内消息，看不到任何人的私聊。' : '');
+    let result = null, lastError = '';
+    for (let attempt = 0; attempt < 2 && !result; attempt++){
+      try {
+        const raw = await callAI('chat', g ? null : speakerId,
+          attempt ? prompt + '\n上次输出不合格（' + lastError + '），请重写，严格遵守协议与字数。' : prompt,
+          '你正在 Talk 里发即时消息，只输出协议 JSON。');
+        const { visible, events } = C.splitMachineEvents(raw);
+        const checked = talkValidate(visible, req);
+        if (checked.messages){
+          result = checked.messages;
+          const notes = applyWorldEvents(speakerId, result.map(m => m.text || '').join(' '), events, req.requestId);
+          notes.forEach(n => toast(n));
+        } else lastError = checked.error;
+      } catch(e){ lastError = e.message; break; }
+    }
+    ui.typing = null;
+    if (seq !== talkReplySeq) return;
+    if (!result){
+      ui.talkError = { convId };
+      const view = currentView();
+      if (view && view.app === 'chat') render(true);
+      continue;
+    }
+    for (const m of result){
+      const sticker = m.type === 'sticker'
+        ? (talkState().stickers.find(s => s.id === m.assetId) || {}).image : '';
+      msgs.push({ id: C.uid('msg'), from: speakerId,
+        text: m.type === 'text' ? m.text : '', sticker: sticker || '',
+        quoteId: m.replyTo, at: now(), status: 'sent', eventId: C.uid('ev') });
+      groupBudget--;
+      save();
+      const view = currentView();
+      if (view && view.app === 'chat' && view.page === 'thread' && view.params.charId === convId){
+        view.params.scrollBottom = true; render();
+      } else if (!talkMeta(convId).muted){
+        if (g) talkMeta(convId).unread = (talkMeta(convId).unread || 0) + 1;
+        else state.unread[convId] = (state.unread[convId] || 0) + 1;
+        renderDesktop();
+      }
+      await new Promise(r => setTimeout(r, 450));
+    }
+    maybeSummarize(speakerId);
+  }
   save();
 }
+/* 现实 → Talk：结构化 talk_message 事件原样投递一次 */
+function talkDeliverFromReality(ev, sourceRef){
+  const T = talkState();
+  const key = sourceRef + ':' + ev.charId + ':' + ev.text;
+  if (T.deliveredEvents.includes(key)) return false;
+  T.deliveredEvents.push(key);
+  const msgs = talkMessages(ev.charId);
+  msgs.push({ id: C.uid('msg'), from: ev.charId, text: ev.text, at: now(),
+    status: 'sent', eventId: key });
+  talkMeta(ev.charId).deleted = false;
+  if (!talkMeta(ev.charId).muted)
+    state.unread[ev.charId] = (state.unread[ev.charId] || 0) + 1;
+  save();
+  return true;
+}
+
+/* ---------- Talk 操作 ---------- */
+function talkTransferSheet(convId, presetTo){
+  const g = talkGroup(convId);
+  const members = g ? g.memberIds : convId ? [convId] : state.chars.map(c => c.id);
+  sheet('<h2>转账（虚拟货币）</h2>' +
+    '<div class="field"><label>收款人</label><select id="tf-to" class="input">' +
+    members.map(id => '<option value="' + id + '"' + (id === presetTo ? ' selected' : '') + '>' +
+      esc(personName(id)) + '</option>').join('') + '</select></div>' +
+    field('tf-amount', '金额（' + state.wallet.currency + '，可用 ' + state.wallet.balance.toFixed(2) + '）', '', 'inputmode="decimal"') +
+    field('tf-note', '备注（可空）', '') +
+    '<p style="color:var(--muted);font-size:13.5px;line-height:1.6">确认后冻结金额，对方领取后结算；退回或 24 小时未领取自动解冻。</p>' +
+    '<button class="btn" id="tf-confirm">确认转账</button>');
+  $('#tf-confirm').onclick = () => {
+    const to = $('#tf-to').value;
+    const amount = parseFloat(val('tf-amount'));
+    if (!(amount > 0)) return toast('请输入正数金额');
+    const targetConv = convId || to;
+    const r = talkTransferCreate('me', to, amount, val('tf-note'), targetConv);
+    if (r.error) return toast(r.error);
+    closeSheet(); save(); render(); toast('转账已发出，待对方领取');
+  };
+}
+const TALK_ACTIONS = {
+  'talk-tab-home': () => { navStack = [{ app: 'chat', page: 'home', params: {} }]; render(); },
+  'talk-tab-me': () => { navStack = [{ app: 'chat', page: 'me', params: {} }]; render(); },
+  'talk-tab-contacts': () => openApp('contacts'),
+  'talk-go-api': () => { closeSheet(); openApp('settings', 'api'); },
+  'talk-retry-reply': convId => { ui.talkError = null; scheduleTalkReply(convId, true); render(); },
+  'talk-new': () => {
+    if (!state.chars.length) return toast('先在联系人里添加角色');
+    ui.talkPick = new Set();
+    sheet('<h2>新建会话</h2><p style="color:var(--muted);font-size:14px">选一人进入单聊；选多人创建群聊。</p>' +
+      '<div id="talk-pick-list">' + state.chars.map(c =>
+        '<button class="live-account-row" data-act="talk-pick" data-arg="' + c.id + '">' +
+        avatarHtml(c) + '<span class="grow"><b>' + esc(c.name) + '</b></span>' +
+        '<span class="talk-pick-check" id="pick-' + c.id + '"></span></button>').join('') + '</div>' +
+      '<button class="btn" id="talk-pick-go" style="margin-top:12px">开始聊天</button>');
+    $('#talk-pick-go').onclick = () => {
+      const ids = [...ui.talkPick];
+      if (!ids.length) return toast('至少选一位联系人');
+      if (ids.length === 1){
+        talkMeta(ids[0]).deleted = false; closeSheet(); save();
+        push('thread', { charId: ids[0], scrollBottom: true });
+        return;
+      }
+      sheet('<h2>创建群聊（' + ids.length + 1 + ' 人）</h2>' +
+        field('tg-name', '群名', ids.map(personName).join('、')) +
+        '<button class="btn secondary" data-act="talk-group-avatar">选择群头像（可空）</button>' +
+        '<button class="btn" id="tg-create" style="margin-top:10px">创建群聊</button>');
+      ui.talkGroupAvatar = '';
+      $('#tg-create').onclick = () => {
+        const g = { id: C.uid('grp'), name: val('tg-name') || '群聊',
+          avatar: ui.talkGroupAvatar || '', memberIds: ids, messages: [], createdAt: now() };
+        talkState().groups.push(g);
+        closeSheet(); save(); push('thread', { charId: g.id, scrollBottom: true });
+      };
+    };
+  },
+  'talk-pick': id => {
+    if (ui.talkPick.has(id)) ui.talkPick.delete(id); else ui.talkPick.add(id);
+    const el = $('#pick-' + id);
+    if (el) el.textContent = ui.talkPick.has(id) ? '✓' : '';
+  },
+  'talk-group-avatar': () => pickImage(d => { ui.talkGroupAvatar = d; toast('群头像已选择'); }),
+  'talk-conv-menu': convId => {
+    const meta = talkMeta(convId);
+    sheet('<h2>' + esc(talkConvName(convId)) + '</h2>' +
+      '<button class="btn secondary" data-act="talk-pin" data-arg="' + convId + '">' +
+        (meta.pinned ? '取消置顶' : '置顶会话') + '</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-mute" data-arg="' + convId + '">' +
+        (meta.muted ? '取消静音' : '静音') + '</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-mark-unread" data-arg="' + convId + '">标记未读</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-conv-bg" data-arg="' + convId + '">专属聊天背景</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-conv-search" data-arg="' + convId + '">查找聊天记录</button>' +
+      '<button class="btn danger" style="margin-top:10px" data-act="talk-conv-delete" data-arg="' + convId + '">删除本地会话</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="sheet-close">取消</button>');
+  },
+  'talk-pin': id => { const m = talkMeta(id); m.pinned = !m.pinned; closeSheet(); save(); render(); },
+  'talk-mute': id => { const m = talkMeta(id); m.muted = !m.muted; closeSheet(); save(); render(); },
+  'talk-mark-unread': id => { talkMeta(id).markUnread = true; closeSheet(); save(); render(); },
+  'talk-conv-delete': id => confirmSheet('删除本地会话',
+    '只删除本机会话记录，不删除联系人、公共剧情和钱包流水。', '删除', () => {
+      talkMeta(id).deleted = true;
+      if (isGroupConv(id)) talkState().groups = talkState().groups.filter(g => g.id !== id);
+      else { state.chats[id] = []; state.unread[id] = 0; }
+      save(); navStack = [{ app: 'chat', page: 'home', params: {} }]; render();
+    }),
+  'talk-conv-search': convId => {
+    sheet('<h2>查找聊天记录</h2>' + field('tc-q', '关键词', '') +
+      '<div id="tc-results"></div>');
+    $('#tc-q').oninput = e => {
+      const q = e.target.value.trim().toLowerCase();
+      const hits = q ? talkMessages(convId).filter(m => (m.text || '').toLowerCase().includes(q)) : [];
+      $('#tc-results').innerHTML = hits.map(m =>
+        '<button class="live-account-row" data-act="talk-locate" data-arg="' + convId + ':' + m.id + '">' +
+        '<span class="grow"><b>' + esc(m.from === 'me' ? '我' : personName(m.from)) + '</b>' +
+        '<small>' + esc(m.text.slice(0, 60)) + ' · ' + fmtDay(m.at) + ' ' + fmtTime(m.at) + '</small></span></button>').join('') ||
+        '<p style="color:var(--muted)">没有匹配记录。</p>';
+    };
+  },
+  'talk-locate': arg => {
+    const [convId, msgId] = arg.split(':');
+    closeSheet();
+    navStack = [{ app: 'chat', page: 'thread', params: { charId: convId } }];
+    render();
+    setTimeout(() => {
+      const el = document.querySelector('[data-arg="' + convId + ':' + msgId + '"]');
+      if (el){ el.scrollIntoView({ block: 'center' }); el.classList.add('talk-highlight'); }
+    }, 60);
+  },
+  'talk-conv-info': convId => {
+    const g = talkGroup(convId);
+    if (!g) return ACTIONS['char-open'](convId);
+    sheet('<h2>' + esc(g.name) + '（' + (g.memberIds.length + 1) + ' 人）</h2>' +
+      '<div class="live-account-row">' + avatarHtml(state.user) +
+      '<span class="grow"><b>' + esc(state.user.name || '我') + '</b><small>群主</small></span></div>' +
+      g.memberIds.map(id => '<div class="live-account-row">' + avatarHtml(charById(id) || {}) +
+        '<span class="grow"><b>' + esc(personName(id)) + '</b></span>' +
+        '<button data-act="talk-at" data-arg="' + id + '">@TA</button></div>').join(''));
+  },
+  'talk-at': id => {
+    closeSheet();
+    const input = $('#chat-input');
+    if (input){ input.value += '@' + personName(id) + ' '; input.focus(); }
+  },
+  'talk-conv-bg': convId => {
+    sheet('<h2>专属聊天背景</h2>' +
+      '<div class="talk-bg-swatches">' + ['#ffffff', '#f2f2f4', '#fdf6ec', '#eef4fb', '#171717'].map(color =>
+        '<button style="background:' + color + '" data-act="talk-bg-set" data-arg="' + convId + '|' + color + '"></button>').join('') + '</div>' +
+      '<button class="btn secondary" data-act="talk-bg-image" data-arg="' + convId + '">从相册选择图片</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-bg-set" data-arg="' + convId + '|">恢复跟随全局</button>');
+  },
+  'talk-bg-set': arg => {
+    const [convId, color] = arg.split('|');
+    if (convId === 'global') talkState().bg = color;
+    else talkMeta(convId).bg = color;
+    closeSheet(); save(); render();
+  },
+  'talk-bg-image': convId => pickImage(d => {
+    if (convId === 'global') talkState().bg = d; else talkMeta(convId).bg = d;
+    closeSheet(); save(); render();
+  }, 1400),
+  'talk-attach': convId => {
+    sheet('<h2>发送</h2>' +
+      '<button class="btn secondary" data-act="chat-image" data-arg="' + convId + '">🖼 图片</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-sticker-panel" data-arg="' + convId + '">🧸 表情包</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-transfer-open" data-arg="' + convId + '">🧧 转账</button>');
+  },
+  'talk-sticker-panel': convId => {
+    const list = talkState().stickers.slice()
+      .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (b.usedAt || 0) - (a.usedAt || 0));
+    sheet('<h2>表情包</h2>' + (list.length
+      ? '<div class="talk-sticker-grid">' + list.map(s =>
+          '<button class="talk-sticker-cell" data-act="talk-sticker-send" data-arg="' + convId + ':' + s.id + '">' +
+          '<img src="' + s.image + '" alt="' + esc(s.name || '') + '"><small>' + esc(s.name || '') + '</small></button>').join('') + '</div>'
+      : '<p style="color:var(--muted)">还没有表情包，去「我的 → 表情包」添加。</p>'));
+  },
+  'talk-sticker-send': arg => {
+    const [convId, stickerId] = arg.split(':');
+    const s = talkState().stickers.find(x => x.id === stickerId);
+    if (!s) return;
+    s.usedAt = now();
+    talkMessages(convId).push({ id: C.uid('msg'), from: 'me', text: '',
+      sticker: s.image, at: now(), status: 'sent', eventId: C.uid('ev') });
+    closeSheet(); save(); render(); scheduleTalkReply(convId);
+  },
+  'talk-transfer-open': convId => talkTransferSheet(convId),
+  'talk-transfer-new': () => talkTransferSheet(null),
+  'talk-transfer-claim': id => { talkTransferSettle(id, 'claim'); render(); toast('已领取'); },
+  'talk-transfer-return': id => { talkTransferSettle(id, 'return'); render(); toast('已退回'); },
+  'talk-wallet': () => push('wallet'),
+  'talk-wallet-filter': f => { ui.talkWalletFilter = f; render(); },
+  'talk-stickers': () => push('stickers'),
+  'talk-sticker-add': () => {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*,image/gif'; input.multiple = true;
+    input.onchange = async () => {
+      for (const f of input.files){
+        const dataUrl = await fileToDataUrl(f, 600);
+        talkState().stickers.push({ id: C.uid('sticker'), image: dataUrl,
+          name: f.name.replace(/\.[^.]+$/, ''), tags: '', fav: false, usedAt: 0 });
+      }
+      save(); render(); toast('已添加 ' + input.files.length + ' 个表情包');
+    };
+    input.click();
+  },
+  'talk-sticker-fav': id => {
+    const s = talkState().stickers.find(x => x.id === id);
+    if (s) s.fav = !s.fav;
+    save(); render();
+  },
+  'talk-sticker-edit': id => {
+    const s = talkState().stickers.find(x => x.id === id);
+    if (!s) return;
+    sheet('<h2>编辑表情包</h2><div style="text-align:center"><img src="' + s.image +
+      '" style="width:110px;height:110px;object-fit:contain"></div>' +
+      field('ts-name', '名称', s.name || '') + field('ts-tags', '含义标签（如：开心、小猫）', s.tags || '') +
+      '<button class="btn" id="ts-save">保存</button>');
+    $('#ts-save').onclick = () => {
+      s.name = val('ts-name'); s.tags = val('ts-tags');
+      closeSheet(); save(); render();
+    };
+  },
+  'talk-sticker-delete': id => confirmSheet('删除表情包',
+    '只从表情库删除，历史消息中的表情仍可见。', '删除', () => {
+      talkState().stickers = talkState().stickers.filter(s => s.id !== id);
+      save(); render();
+    }),
+  'talk-me-avatar': () => {
+    sheet('<h2>Talk 头像</h2>' +
+      '<button class="btn" data-act="talk-me-avatar-pick">从相册选择</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-me-avatar-reset">恢复 User 卡头像</button>' +
+      '<p style="color:var(--muted);font-size:13.5px">只覆盖 Talk 头像，不改 Live 账号或联系人原图。</p>');
+  },
+  'talk-me-avatar-pick': () => pickImage(d => {
+    talkState().avatar = d; closeSheet(); save(); render();
+  }),
+  'talk-me-avatar-reset': () => { talkState().avatar = ''; closeSheet(); save(); render(); },
+  'talk-me-bg': () => {
+    sheet('<h2>全部聊天背景</h2>' +
+      '<div class="talk-bg-swatches">' + ['#ffffff', '#f2f2f4', '#fdf6ec', '#eef4fb', '#171717'].map(color =>
+        '<button style="background:' + color + '" data-act="talk-bg-set" data-arg="global|' + color + '"></button>').join('') + '</div>' +
+      '<button class="btn secondary" data-act="talk-bg-image" data-arg="global">从相册选择图片</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-bg-set" data-arg="global|">恢复默认</button>');
+  },
+  'talk-snap-open': charId => talkSnapViewer(charId),
+  'talk-snap-generate': async () => {
+    const cfg = apiConfig('chat');
+    if (!cfg.base || !cfg.model) return toast('先配置 API，角色才能发快拍');
+    if (!state.chars.length) return toast('还没有角色');
+    const c = state.chars[Math.floor(Math.random() * state.chars.length)];
+    toast('看看 ' + c.name + ' 有没有发快拍…');
+    try {
+      const raw = await callAI('chat', c.id, null,
+        '以角色身份发一条 24 小时快拍：只写快拍上的短文字，一句，不超过 40 字，贴合性格与作息。私聊内容保密。');
+      const { visible } = C.splitMachineEvents(raw);
+      if (visible){
+        talkState().snaps.push({ id: C.uid('snap'), charId: c.id,
+          text: visible.slice(0, 80), image: '', at: now(),
+          expiresAt: now() + 24 * 3600000, seen: false });
+        save(); render(); toast(c.name + ' 发了快拍');
+      }
+    } catch(e){ toast(e.message); }
+  }
+};
+function talkSnapViewer(charId){
+  const snaps = talkState().snaps
+    .filter(s => s.charId === charId && s.expiresAt > now())
+    .sort((a, b) => a.at - b.at);
+  if (!snaps.length) return;
+  let idx = snaps.findIndex(s => !s.seen);
+  if (idx < 0) idx = 0;
+  const c = charById(charId);
+  const show = () => {
+    const s = snaps[idx];
+    s.seen = true; save();
+    sheet('<div class="talk-snap-view"><div class="talk-snap-progress">' +
+      snaps.map((x, i) => '<i class="' + (i <= idx ? 'on' : '') + '"></i>').join('') + '</div>' +
+      '<div class="talk-snap-who">' + avatarHtml(c, 'sm') + '<b>' + esc(c.name) + '</b>' +
+      '<span>' + liveRelTime(s.at) + '</span></div>' +
+      (s.image ? '<img src="' + s.image + '" alt="">' : '') +
+      '<p>' + esc(s.text) + '</p>' +
+      '<div class="talk-snap-nav"><button data-act="talk-snap-prev">‹ 上一条</button>' +
+      '<button data-act="sheet-close">关闭</button>' +
+      '<button data-act="talk-snap-next">下一条 ›</button></div></div>');
+    clearTimeout(ui.snapTimer);
+    ui.snapTimer = setTimeout(() => {
+      if (idx < snaps.length - 1){ idx++; show(); } else { closeSheet(); render(); }
+    }, 5000);
+  };
+  ui.snapShow = show; ui.snapIdx = () => idx; ui.snapSet = i => { idx = i; };
+  ui.snapCount = snaps.length;
+  show();
+}
+TALK_ACTIONS['talk-snap-prev'] = () => {
+  const i = Math.max(0, ui.snapIdx() - 1); ui.snapSet(i); ui.snapShow();
+};
+TALK_ACTIONS['talk-snap-next'] = () => {
+  const i = ui.snapIdx() + 1;
+  if (i >= ui.snapCount){ closeSheet(); render(); return; }
+  ui.snapSet(i); ui.snapShow();
+};
 
 /* ---------- Reality ---------- */
 function currentSession(){
@@ -3432,15 +4143,39 @@ const ACTIONS = {
     });
   },
   /* chat */
-  'chat-open': id => { state.unread[id] = 0; save(); push('thread', { charId:id, scrollBottom:true }); },
+  'chat-open': id => { state.unread[id] = 0;
+    const meta = talkMeta(id); meta.markUnread = false; meta.unread = 0;
+    save(); push('thread', { charId:id, scrollBottom:true }); },
   'chat-send': id => sendChat(id),
   'msg-retry': arg => { const [cid, mid] = arg.split(':'); sendChat(cid, mid); },
   'msg-quote': arg => {
     const [cid, mid] = arg.split(':');
-    const m = (state.chats[cid] || []).find(x => x.id === mid);
-    if (m){ ui.quote = m.text || '[图片]'; render(); $('#chat-input')?.focus(); }
+    const m = talkMessages(cid).find(x => x.id === mid);
+    if (m) sheet('<h2>消息</h2>' +
+      '<button class="btn secondary" data-act="talk-msg-quote" data-arg="' + cid + ':' + mid + '">引用回复</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-msg-copy" data-arg="' + cid + ':' + mid + '">复制文字</button>' +
+      '<button class="btn danger" style="margin-top:10px" data-act="talk-msg-delete" data-arg="' + cid + ':' + mid + '">删除本地记录</button>');
   },
-  'quote-clear': () => { ui.quote = null; render(); },
+  'quote-clear': () => { ui.quote = null; ui.quoteId = null; render(); },
+  'talk-msg-quote': arg => {
+    const [cid, mid] = arg.split(':');
+    const m = talkMessages(cid).find(x => x.id === mid);
+    closeSheet();
+    if (m){ ui.quote = m.text || '[图片]'; ui.quoteId = mid; render(); $('#chat-input')?.focus(); }
+  },
+  'talk-msg-copy': arg => {
+    const [cid, mid] = arg.split(':');
+    const m = talkMessages(cid).find(x => x.id === mid);
+    if (m && navigator.clipboard) navigator.clipboard.writeText(m.text || '').catch(() => {});
+    closeSheet(); toast('已复制');
+  },
+  'talk-msg-delete': arg => {
+    const [cid, mid] = arg.split(':');
+    const msgs = talkMessages(cid);
+    const i = msgs.findIndex(x => x.id === mid);
+    if (i >= 0) msgs.splice(i, 1);
+    closeSheet(); save(); render(); toast('已删除本地记录（账本不受影响）');
+  },
   'chat-image': id => {
     if (!requireSetup('chat')) return;
     sheet('<h2>发送图片</h2>' +
@@ -3963,6 +4698,7 @@ function saveApiForm(){
   save();
 }
 Object.assign(ACTIONS, LIVE_ACTIONS);
+Object.assign(ACTIONS, TALK_ACTIONS);
 function commentSheet(postId, replyTo){
   sheet('<h2>' + (replyTo ? '回复 ' + esc(personName(replyTo) || '') : '评论') + '</h2>' +
     area('cm-text','评论', '') +
@@ -4051,12 +4787,20 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target.closest('[data-input]'); if (!el) return;
-  const map = { 'contact-search':'contactQ', 'wb-search':'wbQ', 'shop-search':'shopQ', 'live-search':'liveQuery', 'live-dm-search':'liveDmQuery' };
+  const map = { 'contact-search':'contactQ', 'wb-search':'wbQ', 'shop-search':'shopQ', 'live-search':'liveQuery', 'live-dm-search':'liveDmQuery', 'talk-search':'talkQuery' };
   ui[map[el.dataset.input]] = el.value;
   const pos = el.selectionStart;
   render();
   const again = $('[data-input="' + el.dataset.input + '"]');
   if (again){ again.focus(); again.setSelectionRange(pos, pos); }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'chat-input'){
+    const v = currentView();
+    if (v && v.app === 'chat' && v.page === 'thread'){
+      talkMeta(v.params.charId).draft = e.target.value; save();
+    }
+  }
 });
 document.addEventListener('focusin', e => {
   if (e.target.id === 'api-model' || e.target.id === 'api-rmodel'){
