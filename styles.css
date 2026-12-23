@@ -723,3 +723,7 @@ body.app-open #desktop{visibility:hidden}
 @media (prefers-color-scheme:dark){
   .live-compose-head>button.live-compose-publish{background:#f2f2f2;color:#0a0a0a}
 }
+.model-field{display:flex;gap:9px}
+.model-field input{flex:1;min-width:0}
+.model-field button{flex:none;background:var(--accent-soft,#e8eef7);color:var(--accent,#2f6fed);
+  border-radius:12px;padding:0 15px;font-weight:700;min-height:48px}

@@ -804,7 +804,7 @@ PAGES.settings = {
     return navbar('API') + '<div class="scroll">' +
     '<div class="group-title">TALk / LIVE（默认）</div>' +
     field('api-base','接口地址（OpenAI 兼容，如 https://api.example.com/v1）', a.chat.base, 'inputmode="url" autocapitalize="off"') +
-    field('api-model','模型', a.chat.model, 'autocapitalize="off"') +
+    modelField('api-model','模型（点击获取列表）', a.chat.model, 'chat') +
     '<div class="field"><label>密钥（默认仅本次会话使用）</label>' +
       '<input type="password" id="api-key" placeholder="' + (getKey('chat') ? '已保存（留空不修改）' : 'sk-…') + '" autocomplete="off"></div>' +
     '<div class="group">' + switchRow('记住密钥（存于本机）', a.chat.rememberKey, 'api-remember', 'chat') + '</div>' +
@@ -812,7 +812,7 @@ PAGES.settings = {
     '<div class="group">' + switchRow('与聊天共用同一 API', a.reality.useChat, 'api-reality-share') + '</div>' +
     (a.reality.useChat ? '' :
       field('api-rbase','现实接口地址', a.reality.base, 'inputmode="url" autocapitalize="off"') +
-      field('api-rmodel','现实模型', a.reality.model, 'autocapitalize="off"') +
+      modelField('api-rmodel','现实模型（点击获取列表）', a.reality.model, 'reality') +
       '<div class="field"><label>现实密钥</label><input type="password" id="api-rkey" placeholder="' +
         (getKey('reality') ? '已保存（留空不修改）' : 'sk-…') + '" autocomplete="off"></div>') +
     '<button class="btn" data-act="api-save">保存</button>' +
@@ -3188,6 +3188,22 @@ const ACTIONS = {
   },
   'wallpaper-pick': () => pickImage(dataUrl => { state.wallpaper = dataUrl; save(); render(); renderDesktop(); }, 1600),
   'wallpaper-reset': () => { state.wallpaper = ''; save(); render(); renderDesktop(); },
+
+  'api-models': scope => fetchModelList(scope),
+  'api-model-pick': i => {
+    const { scope, list } = ui.modelList || {};
+    const model = list && list[Number(i)];
+    if (!model) return;
+    if (scope === 'reality') state.api.reality.model = model;
+    else state.api.chat.model = model;
+    closeSheet(); save(); render(); toast('已选择模型 ' + model);
+  },
+  'api-model-manual': scope => {
+    closeSheet();
+    ui.suppressModelFetch = true;
+    const input = $(scope === 'reality' ? '#api-rmodel' : '#api-model');
+    if (input){ input.focus(); input.select(); }
+  },
   'api-save': () => { saveApiForm(); toast('API 配置已保存'); },
   'api-clear-key': () => confirmSheet('清除密钥', '将清除本机保存的全部 API 密钥。', '清除', () => {
     setKey('chat',''); setKey('reality',''); toast('密钥已清除'); render();
@@ -3886,6 +3902,52 @@ function pickImage(cb, maxSide){
     } catch(e){ toast('图片读取失败'); }
   });
 }
+
+function modelField(id, label, value, scope){
+  return '<div class="field"><label>' + esc(label) + '</label>' +
+    '<div class="model-field"><input type="text" id="' + id + '" value="' + esc(value || '') +
+    '" autocapitalize="off" autocomplete="off" placeholder="点击获取模型列表，或手动输入">' +
+    '<button type="button" data-act="api-models" data-arg="' + scope + '">获取列表 ⌄</button></div></div>';
+}
+async function fetchModelList(scope){
+  saveApiForm();
+  const cfg = scope === 'reality' && !state.api.reality.useChat
+    ? { base: state.api.reality.base, key: getKey('reality') }
+    : { base: state.api.chat.base, key: getKey('chat') };
+  if (!cfg.base) return toast('请先填写接口地址，再获取模型列表');
+  const root = cfg.base.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  sheet('<h2>选择模型</h2><p style="color:var(--muted)">正在从接口获取模型列表…</p>');
+  try {
+    const res = await fetch(root + '/models', {
+      headers: cfg.key ? { 'Authorization': 'Bearer ' + cfg.key } : {} });
+    if (!res.ok) throw new Error('接口返回 ' + res.status + '：' + (await res.text()).slice(0, 140));
+    const data = await res.json();
+    const list = (Array.isArray(data) ? data : data.data || [])
+      .map(m => typeof m === 'string' ? m : m && m.id).filter(Boolean).sort();
+    if (!list.length) throw new Error('接口没有返回模型');
+    ui.modelList = { scope, list };
+    const current = scope === 'reality' ? state.api.reality.model : state.api.chat.model;
+    sheet('<h2>选择模型（' + list.length + ' 个）</h2>' +
+      '<div class="live-search-box standalone" style="margin:0 0 10px">' +
+      '<input id="model-search" placeholder="搜索模型" autocomplete="off"></div>' +
+      '<div id="model-list" style="max-height:46vh;overflow:auto">' +
+      list.map((m, i) => '<button class="live-account-row" data-act="api-model-pick" data-arg="' + i + '">' +
+        '<span class="grow"><b style="font-weight:' + (m === current ? '800' : '500') + '">' + esc(m) + '</b></span>' +
+        (m === current ? '<span class="live-check">✓</span>' : '') + '</button>').join('') + '</div>' +
+      '<button class="btn secondary" style="margin-top:12px" data-act="api-model-manual" data-arg="' + scope + '">手动输入模型名</button>');
+    $('#model-search').oninput = e => {
+      const q = e.target.value.toLowerCase();
+      [...$('#model-list').children].forEach((row, i) =>
+        row.style.display = list[i].toLowerCase().includes(q) ? '' : 'none');
+    };
+  } catch(e){
+    sheet('<h2>获取模型列表失败</h2><p style="line-height:1.65;color:var(--muted)">' + esc(e.message) +
+      '<br>有些接口不提供 /models，或不允许浏览器跨域（CORS）。你仍可手动输入模型名。</p>' +
+      '<button class="btn" data-act="api-model-manual" data-arg="' + scope + '">手动输入</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="sheet-close">取消</button>');
+  }
+}
+
 function saveApiForm(){
   const a = state.api;
   if ($('#api-base')) a.chat.base = val('api-base');
@@ -3995,6 +4057,14 @@ document.addEventListener('input', e => {
   render();
   const again = $('[data-input="' + el.dataset.input + '"]');
   if (again){ again.focus(); again.setSelectionRange(pos, pos); }
+});
+document.addEventListener('focusin', e => {
+  if (e.target.id === 'api-model' || e.target.id === 'api-rmodel'){
+    if (ui.suppressModelFetch){ ui.suppressModelFetch = false; return; }
+    const scope = e.target.id === 'api-rmodel' ? 'reality' : 'chat';
+    const base = scope === 'reality' ? ($('#api-rbase') || {}).value : ($('#api-base') || {}).value;
+    if (base && base.trim()){ e.target.blur(); fetchModelList(scope); }
+  }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'chat-input'){
