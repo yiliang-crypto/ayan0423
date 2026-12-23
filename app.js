@@ -503,7 +503,8 @@ function buildMessages(kind, charId, userText, extraSystem){
     '若本轮明确达成约定、完成礼物交接、或角色位置变化，可在回复末尾附一个 ```ayan-events 代码块，' +
     '内容为 JSON 数组，元素如 {"type":"appointment","date":"2026-12-24","time":"18:30","place":"弘大站3号口","title":"一起吃饭"}、' +
     '{"type":"gift_received","item":"围巾","note":"赠言"}、{"type":"location","place":"弘大","mood":"开心","activity":"散步"}、' +
-    '{"type":"talk_message","charId":"角色ID","text":"到楼下了，带把伞"}（仅当剧情明确写出角色用 Talk 发了这条消息原文时；只是想发、删掉、当面说话不要写）。' +
+    '{"type":"talk_message","charId":"角色ID","text":"到楼下了，带把伞"}（仅当剧情明确写出角色用 Talk 发了这条消息原文时；只是想发、删掉、当面说话不要写）、' +
+    '{"type":"snap","charId":"角色ID","scene":"画面描述","caption":"配文"}（剧情中角色顺手发了快拍时偶尔写，不要每段都发）。' +
     '只是提议、口头承诺或尚未发生的事不要写入。不要在正文里提及这个代码块。' });
   if (userText != null) msgs.push({ role:'user', content: userText });
   return { msgs, preset };
@@ -552,6 +553,18 @@ function applyWorldEvents(charId, visibleText, machineEvents, sourceRef, context
     if (ev.type === 'talk_message' && ev.charId && ev.text){
       if (talkDeliverFromReality(ev, sourceRef))
         notes.push(personName(ev.charId) + ' 在 Talk 发来一条消息');
+    }
+    if (ev.type === 'snap' && ev.charId && ev.caption){
+      const key = 'snap:' + sourceRef + ':' + ev.charId + ':' + ev.caption;
+      const T = talkState();
+      if (!T.deliveredEvents.includes(key)){
+        T.deliveredEvents.push(key);
+        T.snaps.push({ id: C.uid('snap'), charId: ev.charId,
+          scene: String(ev.scene || '').slice(0, 90),
+          text: String(ev.caption).slice(0, 60), image: '', at: now(),
+          expiresAt: now() + 24 * 3600000, seen: false, liked: false });
+        notes.push(personName(ev.charId) + ' 发了快拍');
+      }
     }
     if (ev.type === 'location' && charId){
       state.charStates[charId] = Object.assign({}, state.charStates[charId], {
@@ -1175,7 +1188,9 @@ const TALK_ICONS = {
     '<path d="M8.5 14.2c1 1.3 2.2 2 3.5 2s2.5-.7 3.5-2"/>' +
     '<circle cx="9" cy="9.8" r=".6" fill="currentColor"/><circle cx="15" cy="9.8" r=".6" fill="currentColor"/>'),
   wallet: talkIcon('<rect x="3" y="6" width="18" height="13" rx="3"/>' +
-    '<path d="M3 9.5h18"/><circle cx="16.8" cy="14.5" r="1" fill="currentColor"/>')
+    '<path d="M3 9.5h18"/><circle cx="16.8" cy="14.5" r="1" fill="currentColor"/>'),
+  camera: talkIcon('<path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/>' +
+    '<circle cx="12" cy="13.5" r="3.4"/>')
 };
 function talkBottomNav(active){
   const item = (key, icon, label, act) =>
@@ -1198,11 +1213,15 @@ PAGES.chat = {
         return talkMessages(c.id).some(m => (m.text || '').toLowerCase().includes(q));
       });
     }
+    maybeRandomSnap();
     const snapChars = [...new Set(talkState().snaps
-      .filter(s => s.expiresAt > now()).map(s => s.charId))];
+      .filter(s => s.expiresAt > now()).map(s => s.charId))]
+      .sort((a, b) => (a === 'user' ? -1 : b === 'user' ? 1 : 0));
     const snapRow = snapChars.length && !q
       ? '<div class="talk-snaps">' + snapChars.map(cid => {
-          const c = charById(cid); if (!c) return '';
+          const c = cid === 'user'
+            ? { name: '我的快拍', avatar: talkState().avatar || state.user.avatar }
+            : charById(cid); if (!c) return '';
           const unseen = talkState().snaps.some(s => s.charId === cid && !s.seen && s.expiresAt > now());
           return '<button class="talk-snap" data-act="talk-snap-open" data-arg="' + cid + '">' +
             '<span class="talk-snap-ring' + (unseen ? ' unseen' : '') + '">' + avatarHtml(c) + '</span>' +
@@ -1227,7 +1246,7 @@ PAGES.chat = {
     return '<div class="talk-page"><header class="talk-home-head">' +
       '<button class="talk-back" data-act="back" aria-label="返回桌面">‹</button>' +
       '<h1>Home</h1><span class="grow"></span>' +
-      '<button class="talk-head-btn" data-act="talk-snap-generate" aria-label="看看快拍">📷</button>' +
+      '<button class="talk-head-btn" data-act="talk-snap-publish" aria-label="发布我的快拍">' + TALK_ICONS.camera + '</button>' +
       '<button class="talk-head-btn" data-act="talk-new" aria-label="新建会话">＋</button></header>' +
       '<div class="scroll talk-scroll">' + snapRow +
       '<div class="live-search-box standalone" style="margin:4px 16px 14px">' + LIVE_ICONS.search +
@@ -1750,36 +1769,66 @@ const TALK_ACTIONS = {
       '<button class="btn secondary" style="margin-top:10px" data-act="talk-bg-set" data-arg="global|">恢复默认</button>');
   },
   'talk-snap-open': charId => talkSnapViewer(charId),
-  'talk-snap-generate': async () => {
-    const cfg = apiConfig('chat');
-    if (!cfg.base || !cfg.model) return toast('先配置 API，角色才能发快拍');
-    if (!state.chars.length) return toast('还没有角色');
-    const c = state.chars[Math.floor(Math.random() * state.chars.length)];
-    toast('看看 ' + c.name + ' 有没有发快拍…');
-    try {
-      const raw = await callAI('chat', c.id, null,
-        '现在不是聊天，不要续写对话、不要回应任何人。以角色身份发一条 24 小时快拍（类似 Instagram 限时动态）。' +
-        '只输出一个 JSON 对象，不要 Markdown、不要解释：{"scene":"快拍照片的画面描述，一句，不超过60字",' +
-        '"caption":"快拍上配的短文字，一句，不超过40字，贴合性格与当前作息"}。' +
-        '不要写角色名，不要提私聊内容。');
-      const { visible } = C.splitMachineEvents(raw);
-      let scene = '', caption = '';
-      const m = visible.match(/\{[\s\S]*\}/);
-      if (m){ try { const o = JSON.parse(m[0]);
-        scene = String(o.scene || ''); caption = String(o.caption || ''); } catch(e){} }
-      if (!caption){
-        caption = visible.replace(/\*\*/g, '').replace(/^[\s\S]*?快拍[》】\]]?\s*/, '')
-          .replace(new RegExp('^' + c.name + '[：:]\\s*'), '').trim().slice(0, 60);
-      }
-      if (caption){
-        talkState().snaps.push({ id: C.uid('snap'), charId: c.id,
-          scene: scene.slice(0, 90), text: caption.slice(0, 60), image: '', at: now(),
-          expiresAt: now() + 24 * 3600000, seen: false, liked: false });
-        save(); render(); toast(c.name + ' 发了快拍');
-      } else toast('这次没生成出来，再试一次');
-    } catch(e){ toast(e.message); }
+  'talk-snap-publish': () => {
+    ui.snapImage = '';
+    sheet('<h2>发布我的快拍</h2>' +
+      field('snap-scene', '图片描述（显示在 [] 里，可空）', '') +
+      field('snap-caption', '快拍配文', '') +
+      '<button class="btn secondary" id="snap-pick-image">添加图片（可空）</button>' +
+      '<div id="snap-image-preview" style="text-align:center;margin-top:10px"></div>' +
+      '<button class="btn" id="snap-publish-go" style="margin-top:12px">发布（24 小时后消失）</button>');
+    $('#snap-pick-image').onclick = () => pickImage(d => {
+      ui.snapImage = d;
+      $('#snap-image-preview').innerHTML =
+        '<img src="' + d + '" style="max-width:180px;border-radius:14px">';
+    }, 1200);
+    $('#snap-publish-go').onclick = () => {
+      const caption = val('snap-caption').trim();
+      if (!caption && !ui.snapImage) return toast('写一句配文或加张图片吧');
+      talkState().snaps.push({ id: C.uid('snap'), charId: 'user',
+        scene: val('snap-scene').trim().slice(0, 90), text: caption.slice(0, 60),
+        image: ui.snapImage || '', at: now(),
+        expiresAt: now() + 24 * 3600000, seen: true, liked: false });
+      closeSheet(); save(); render(); toast('快拍已发布');
+    };
   }
 };
+async function talkCharSnap(c, hint){
+  const cfg = apiConfig('chat');
+  if (!cfg.base || !cfg.model || !c) return false;
+  try {
+    const raw = await callAI('chat', c.id, null,
+      '现在不是聊天，不要续写对话、不要回应任何人。以角色身份发一条 24 小时快拍（类似 Instagram 限时动态）。' +
+      (hint ? '结合最近的现实剧情：' + hint + '。' : '结合你此刻的生活状态与作息，偶尔分享。') +
+      '只输出一个 JSON 对象，不要 Markdown、不要解释：{"scene":"快拍照片的画面描述，一句，不超过60字",' +
+      '"caption":"快拍上配的短文字，一句，不超过40字，贴合性格"}。不要写角色名，不要提私聊内容。');
+    const { visible } = C.splitMachineEvents(raw);
+    let scene = '', caption = '';
+    const m = visible.match(/\{[\s\S]*\}/);
+    if (m){ try { const o = JSON.parse(m[0]);
+      scene = String(o.scene || ''); caption = String(o.caption || ''); } catch(e){} }
+    if (!caption) return false;
+    talkState().snaps.push({ id: C.uid('snap'), charId: c.id,
+      scene: scene.slice(0, 90), text: caption.slice(0, 60), image: '', at: now(),
+      expiresAt: now() + 24 * 3600000, seen: false, liked: false });
+    save();
+    const v = currentView();
+    if (v && v.app === 'chat' && v.page === 'home'){ render(); toast(c.name + ' 发了快拍'); }
+    return true;
+  } catch(e){ return false; }
+}
+function maybeRandomSnap(){
+  const T = talkState();
+  if (!state.chars.length) return;
+  const lastCheck = T.lastSnapCheck || 0;
+  if (now() - lastCheck < 6 * 3600000) return;
+  T.lastSnapCheck = now(); save();
+  const lastCharSnap = Math.max(0, ...T.snaps.filter(s => s.charId !== 'user').map(s => s.at));
+  if (now() - lastCharSnap < 8 * 3600000) return;
+  if (Math.random() > 0.4) return;
+  const c = state.chars[Math.floor(Math.random() * state.chars.length)];
+  setTimeout(() => talkCharSnap(c), 600);
+}
 function talkSnapViewer(charId){
   const snaps = talkState().snaps
     .filter(s => s.charId === charId && s.expiresAt > now())
@@ -1787,7 +1836,9 @@ function talkSnapViewer(charId){
   if (!snaps.length) return;
   let idx = snaps.findIndex(s => !s.seen);
   if (idx < 0) idx = 0;
-  const c = charById(charId);
+  const own = charId === 'user';
+  const c = own ? { name: state.user.name || '我',
+    avatar: talkState().avatar || state.user.avatar } : charById(charId);
   document.querySelector('.snap-overlay')?.remove();
   const overlay = document.createElement('div');
   overlay.className = 'snap-overlay';
@@ -1808,10 +1859,13 @@ function talkSnapViewer(charId){
       (s.image ? '<img src="' + s.image + '" alt="">' : '') +
       (s.scene ? '<p class="snap-scene">[' + esc(s.scene) + ']</p>' : '') +
       '<p class="snap-caption">' + esc(s.text) + '</p></div>' +
-      '<div class="snap-reply"><input placeholder="回复 ' + esc(c.name) + '…" id="snap-reply-input">' +
-      '<button class="snap-like' + (s.liked ? ' liked' : '') + '" aria-label="喜欢">' +
-      talkIcon('<path d="M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z"/>') +
-      '</button></div>' +
+      (own
+        ? '<div class="snap-reply"><span class="snap-own-note">你的快拍 · 24 小时后消失</span>' +
+          '<button class="snap-delete">删除</button></div>'
+        : '<div class="snap-reply"><input placeholder="回复 ' + esc(c.name) + '…" id="snap-reply-input">' +
+          '<button class="snap-like' + (s.liked ? ' liked' : '') + '" aria-label="喜欢">' +
+          talkIcon('<path d="M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z"/>') +
+          '</button></div>') +
       '<button class="snap-tap left" aria-label="上一条"></button>' +
       '<button class="snap-tap right" aria-label="下一条"></button>';
     const next = () => { if (idx < snaps.length - 1){ idx++; show(); } else close(); };
@@ -1819,12 +1873,18 @@ function talkSnapViewer(charId){
     overlay.querySelector('.snap-close').onclick = close;
     overlay.querySelector('.snap-tap.right').onclick = next;
     overlay.querySelector('.snap-tap.left').onclick = prev;
-    overlay.querySelector('.snap-like').onclick = e => {
+    const del = overlay.querySelector('.snap-delete');
+    if (del) del.onclick = () => {
+      talkState().snaps = talkState().snaps.filter(x => x.id !== s.id);
+      save(); close(); toast('快拍已删除');
+    };
+    const likeBtn = overlay.querySelector('.snap-like');
+    if (likeBtn) likeBtn.onclick = e => {
       s.liked = !s.liked; save();
       e.currentTarget.classList.toggle('liked', s.liked);
     };
     const input = overlay.querySelector('#snap-reply-input');
-    input.addEventListener('keydown', e => {
+    if (input) input.addEventListener('keydown', e => {
       if (e.key !== 'Enter') return;
       const text = input.value.trim();
       if (!text) return;
