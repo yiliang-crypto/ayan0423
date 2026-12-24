@@ -1781,10 +1781,14 @@ const TALK_ACTIONS = {
     closeSheet(); save(); render();
   }, 1400),
   'talk-attach': convId => {
-    sheet('<h2>发送</h2>' +
-      '<button class="btn secondary" data-act="chat-image" data-arg="' + convId + '">' + TALK_ICONS.image + ' 图片</button>' +
-      '<button class="btn secondary" style="margin-top:10px" data-act="talk-sticker-panel" data-arg="' + convId + '">' + TALK_ICONS.smile + ' 表情包</button>' +
-      '<button class="btn secondary" style="margin-top:10px" data-act="talk-transfer-open" data-arg="' + convId + '">' + UI_ICONS.envelope + ' 转账</button>');
+    const tile = (act, icon, label) =>
+      '<button class="attach-tile" data-act="' + act + '" data-arg="' + convId + '">' +
+      '<span class="attach-tile-icon">' + icon + '</span><small>' + label + '</small></button>';
+    sheet('<h2>发送</h2><div class="attach-grid">' +
+      tile('chat-image', TALK_ICONS.image, '图片') +
+      tile('talk-sticker-panel', TALK_ICONS.smile, '表情包') +
+      tile('talk-transfer-open', UI_ICONS.envelope, '转账') +
+      '</div>');
   },
   'talk-sticker-panel': convId => {
     const list = talkState().stickers.slice()
