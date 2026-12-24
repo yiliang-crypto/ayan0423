@@ -2250,9 +2250,13 @@ async function worldPrepare(){
   w.status = 'preparing'; w.error = ''; ui.worldPreparing = true; save(); render();
   const cast = s.castIds.map(id => charById(id)).filter(Boolean);
   const named = parseNamedNpcs(s.namedNpcs);
-  const peopleBrief = () => [{ id: 'user', name: state.user.name, bio: state.user.bio || '' }]
-    .concat(cast.map(c => ({ id: c.id, name: c.name, bio: c.bio || c.job || '' })))
-    .concat((w.archive ? w.archive.npcs : []).map(n => ({ id: n.id, name: n.name, bio: n.role || '' })));
+  const peopleBrief = () => [{ id: 'user', name: state.user.name, bio: state.user.bio || '',
+      card: userCardText() }]
+    .concat(cast.map(c => ({ id: c.id, name: c.name, bio: c.bio || c.job || '',
+      card: charCardText(c) })))
+    .concat((w.archive ? w.archive.npcs : []).map(n => ({ id: n.id, name: n.name,
+      bio: n.role || '', card: n.name + '：' + (n.role || '') })));
+  const cardOf = pid => (peopleBrief().find(p => p.id === pid) || {}).card || '';
   const run = async (key, fn) => {
     if ((w.stages[key] || {}).status === 'done') return w.stages[key].result;
     w.stages[key] = { status: 'running' }; save();
@@ -2278,8 +2282,8 @@ async function worldPrepare(){
       namedNpcs: named,
       timePolicy: '除非 extra/world 明确指定日期或时刻，否则由你按题材、季节与开场处境自由选一个合理的起始日期与时刻，填入 now（ISO 格式即可，不必精确到秒）。',
       user: { id: 'user', name: state.user.name, bio: state.user.bio || '' },
-      cast: cast.map(c => ({ id: c.id, name: c.name, bio: c.bio || c.job || '',
-        personality: c.personality || '' })), lore: [] }));
+      cast: cast.map(c => ({ id: c.id, name: c.name, card: charCardText(c) })),
+      lore: [] }));
     seed.now = normalizeSeedTime(seed, s, now());
     seed.places = (Array.isArray(seed.places) ? seed.places : [])
       .map((p, i) => ({ ref: p.ref || p.id || ('p' + (i + 1)), name: p.name || '地点' + (i + 1) }));
@@ -2301,14 +2305,15 @@ async function worldPrepare(){
     save();
     const history = await run('world.history', () => callWorldTask('world.history', {
       expect: 'result={outline:故事大纲300-600字,events:[{ref,text,at(ISO或null),visibility:public或private,knownBy:[人物id]}]}。只需大纲，不要写正文、帖子或聊天；后续步骤会按大纲生成。events 最多6条。',
-      now: seed.now, region: seed.region, people: peopleBrief().map(p => p.id),
+      now: seed.now, region: seed.region, people: peopleBrief(),
+      cardPolicy: '大纲中人物的行为与关系必须符合各自角色卡，禁止OOC。',
       places: Object.fromEntries(seed.places.map(p => [p.ref, p.name])),
       facts: (seed.constraints || []).concat([s.extra].filter(Boolean)),
       forbidden: ['擅自确认重大感情关系、债务或交易'] }));
     const liveAcc = await run('live.accounts', () => callWorldTask('live.accounts', {
       expect: 'result={accounts:[{ref,name,handle,bio,kind:main或news,owner(人物id，公共号为null)}],follows:[[fromRef,toRef]]}。User与每位人物各一个main号，另加3-5个当地news公共号。',
       region: seed.region, era: s.world, genre: [s.genre],
-      people: peopleBrief().map(p => ({ id: p.id, name: p.name, note: p.bio })),
+      people: peopleBrief().map(p => ({ id: p.id, name: p.name, note: p.bio, card: p.card })),
       outline: history.outline || '',
       publicTopics: (history.events || []).filter(e => e.visibility === 'public')
         .map(e => e.text) }));
@@ -2316,7 +2321,7 @@ async function worldPrepare(){
       const accounts = (liveAcc.accounts || []).slice(0, 10);
       const tasks = accounts.map((a, i) => ({
         taskId: 'post' + (i + 1), kind: 'post', authorId: a.ref,
-        voice: a.bio || a.name, targetId: null,
+        voice: (a.owner ? cardOf(a.owner) : '') || a.bio || a.name, targetId: null,
         publishAt: new Date(w.archive.nowMs - (i + 2) * 5 * 3600000).toISOString(),
         outline: history.outline || '',
         facts: (history.events || [])
@@ -2325,7 +2330,7 @@ async function worldPrepare(){
         allowedMediaIds: [], allowedMentionIds: [], recentTexts: [] }));
       if (!tasks.length) return { version: 1, batchId: 'b1', items: [], tasks };
       const r = await callWorldTask('live.seed',
-        { expect: 'result={items:[{taskId,text,tags:[]}]}，每个task一条帖子，text不超过120字，符合该账号口吻。',
+        { expect: 'result={items:[{taskId,text,tags:[]}]}，每个task一条帖子，text不超过120字。严格按task.voice里的角色卡性格与说话习惯写，禁止OOC、禁止鸡汤式抒情腔；公共号按其定位写。',
           outline: history.outline || '',
           version: 1, batchId: 'b1', now: seed.now, locale: 'zh-CN', tasks });
       return Object.assign({}, r, { tasks });
@@ -2347,11 +2352,12 @@ async function worldPrepare(){
         const memberPeople = (t.members || []).map(ref => {
           const acc = (talkAcc.accounts || []).find(a => a.ref === ref);
           return acc ? { id: ref, personId: acc.personId, name: acc.displayName,
+            card: cardOf(acc.personId),
             role: acc.personId === 'user' ? 'user' : 'char' } : null;
         }).filter(Boolean);
         if (!memberPeople.some(m => m.personId === 'user')) continue;
         const r = await callWorldTask('talk.history', {
-      expect: 'result={messages:[{from:成员id,text,at(ISO)}]}，每条不超过40字，最多8条，按大纲写开局前的聊天；没有合理前史返回空数组。',
+      expect: 'result={messages:[{from:成员id,text,at(ISO)}]}，每条不超过40字，最多8条，按大纲写开局前的聊天。严格按members里的角色卡性格与说话习惯写，禁止OOC；没有合理前史返回空数组。',
           threadId: t.ref, members: memberPeople, now: seed.now,
           outline: history.outline || '',
         facts: (history.events || [])
