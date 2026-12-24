@@ -331,6 +331,7 @@ function openApp(app, page, params){
   const win = $('#app-window');
   const wasHidden = win.hidden;
   navStack = [{ app, page: page || 'home', params: params || {} }];
+  if (app === 'reality') navStack[0].params.scrollBottom = true;
   win.hidden = false;
   if (wasHidden){ win.classList.remove('closing'); win.classList.add('opening');
     setTimeout(() => { win.classList.remove('opening');
@@ -372,7 +373,8 @@ function render(restoreScroll){
   const sc = $('.scroll');
   if (sc){
     if (restoreScroll && scrollMemory[v.app + ':' + v.page] != null) sc.scrollTop = scrollMemory[v.app + ':' + v.page];
-    if (v.params && v.params.scrollBottom) sc.scrollTop = sc.scrollHeight;
+    if (v.params && v.params.scrollBottom){ sc.scrollTop = sc.scrollHeight;
+      requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; }); }
   }
   const draftEl = $('[data-draft]');
   if (draftEl && ui.drafts[draftEl.dataset.draft] != null) draftEl.value = ui.drafts[draftEl.dataset.draft];
@@ -2647,6 +2649,25 @@ const WORLD_ACTIONS = {
   'looks-map-reset': () => { ui.map = null;
     const cv = document.querySelector('#map-canvas');
     if (cv){ cv.style.transform = ''; cv.style.setProperty('--pin-scale', '1'); } },
+  'reality-turn-delete': turnId => {
+    const s = currentSession(); if (!s) return;
+    turnId = Number(turnId);
+    const hasSnap = s.snapshots && s.snapshots[turnId];
+    confirmSheet('删除回合 ' + turnId,
+      '将删除这一回合的你的输入与 AI 续写' +
+      (hasSnap ? '，并把这一轮造成的手机环境变化（Looks 状态、Talk/Live 投递、快拍、日历、物品、GM 一次性指令等）回退到回合开始前。' +
+        '注意：删除中间回合会连同其后回合一起回退，避免环境对不上。'
+        : '。这一回合是旧版本产生的，没有环境快照，只能删文字，环境无法自动回退。'),
+      '删除', () => {
+        if (hasSnap) envRestore(s.snapshots[turnId]);
+        s.entries = s.entries.filter(e => (e.turnId || 0) < turnId);
+        if (s.snapshots) for (const k of Object.keys(s.snapshots))
+          if (Number(k) >= turnId) delete s.snapshots[k];
+        save(); render();
+        const v = currentView(); if (v) v.params.scrollBottom = true;
+        render(); toast('回合已删除' + (hasSnap ? '，环境已回退' : ''));
+      });
+  },
   'reality-entry-edit': id => {
     const s = currentSession(); if (!s) return;
     const e = s.entries.find(x => x.id === id); if (!e) return;
@@ -2703,9 +2724,18 @@ PAGES.reality = {
         '<button class="btn" style="margin-top:14px" data-act="reality-setup">选择角色与地点</button></div></div>';
     }
     ui.realityId = s.id;
+    realityTurns(s);
+    let lastTurn = -1;
     const body = s.entries.map(e => {
       const cls = e.kind === 'sys' ? 'para sys' : e.kind === 'me' ? 'para mine' : 'para';
-      return '<p class="' + cls + '" data-act="reality-entry-edit" data-arg="' +
+      let head = '';
+      if (e.turnId !== lastTurn){
+        lastTurn = e.turnId;
+        head = '<div class="turn-head"><span>' + (e.turnId === 0 ? '开场' : '回合 ' + e.turnId) + '</span>' +
+          (e.turnId > 0 ? '<button data-act="reality-turn-delete" data-arg="' + e.turnId + '">删除本回合</button>' : '') +
+          '</div>';
+      }
+      return head + '<p class="' + cls + '" data-act="reality-entry-edit" data-arg="' +
         e.id + '" title="点按编辑">' + esc(e.text) + '</p>';
     }).join('');
     return navbar('现实') + head +
@@ -2863,6 +2893,42 @@ async function worldTick(reason, force){
   } catch(e){ return false; }
   finally { worldTickBusy = false; }
 }
+
+/* 现实回合：一次 User 输入 + 一次 AI 续写 = 一个回合。
+   每回合开始前快照手机环境，删除回合时整体回退。 */
+function envSnapshot(){
+  const clone = o => JSON.parse(JSON.stringify(o == null ? null : o));
+  return { charStates: clone(state.charStates), events: clone(state.events),
+    inventory: clone(state.inventory), chats: clone(state.chats), unread: clone(state.unread),
+    wallet: clone(state.wallet), pendingEffects: clone(state.pendingEffects || []),
+    aftermathAt: clone(state.aftermathAt || {}), worldTickAt: state.worldTickAt || 0,
+    gm: clone(worldState().gm),
+    talkSnaps: clone(talkState().snaps), talkDelivered: clone(talkState().deliveredEvents),
+    livePosts: clone((state.live || {}).posts || []),
+    liveNotifs: clone((state.live || {}).notifications || []) };
+}
+function envRestore(snap){
+  if (!snap) return false;
+  state.charStates = snap.charStates; state.events = snap.events;
+  state.inventory = snap.inventory; state.chats = snap.chats; state.unread = snap.unread;
+  state.wallet = snap.wallet; state.pendingEffects = snap.pendingEffects;
+  state.aftermathAt = snap.aftermathAt; state.worldTickAt = snap.worldTickAt;
+  worldState().gm = snap.gm;
+  talkState().snaps = snap.talkSnaps; talkState().deliveredEvents = snap.talkDelivered;
+  if (state.live){ state.live.posts = snap.livePosts; state.live.notifications = snap.liveNotifs; }
+  return true;
+}
+function realityTurns(sess){
+  /* 给旧条目补回合号：me 开新回合，后续 ai/sys 归同一回合；开场 sys 为回合0 */
+  let turn = 0;
+  for (const e of sess.entries){
+    if (e.turnId == null){
+      if (e.kind === 'me') turn++;
+      e.turnId = turn;
+    } else turn = Math.max(turn, e.turnId);
+  }
+  return sess.entries;
+}
 async function sendReality(){
   const s = currentSession(); if (!s) return;
   const input = $('#reality-input');
@@ -2870,7 +2936,11 @@ async function sendReality(){
   if (!requireSetup('reality')) return;
   if (input) input.value = '';
   ui.drafts.reality = '';
-  const entry = { id: C.uid('re'), kind:'me', text, at: now() };
+  realityTurns(s);
+  const turnId = Math.max(0, ...s.entries.map(e => e.turnId || 0)) + 1;
+  s.snapshots = s.snapshots || {};
+  s.snapshots[turnId] = envSnapshot();
+  const entry = { id: C.uid('re'), kind:'me', text, at: now(), turnId };
   s.entries.push(entry);
   ui.typing = 'reality'; render();
   const d = new Date();
@@ -2894,7 +2964,7 @@ async function sendReality(){
       sceneCtx + crossText + gmText + '\n以主持人身份续写：描写环境、在场角色的动作与对白及后果，停在需要用户下一步选择的地方。' +
       '不得代替用户决定、说话，不得擅自跳到未来。篇幅适中。');
     const { visible, events } = C.splitMachineEvents(raw);
-    s.entries.push({ id: C.uid('re'), kind:'ai', text: visible, at: now() });
+    s.entries.push({ id: C.uid('re'), kind:'ai', text: visible, at: now(), turnId });
     gmConsume(worldState().gm, gmSnap.once.map(g => g.id));
     for (const cid of s.charIds){
       const notes = applyWorldEvents(cid, visible, events, entry.id, text);
@@ -2905,6 +2975,8 @@ async function sendReality(){
     }
     if (!s.charIds.length) applyWorldEvents(null, visible, events, entry.id);
     worldTick('reality', true);
+    const snapKeys = Object.keys(s.snapshots).map(Number).sort((a,b) => a-b);
+    while (snapKeys.length > 20) delete s.snapshots[snapKeys.shift()];
   } catch(e){
     toast(e.message + '（你的输入已保留在场景中，可再次发送续写）');
   }

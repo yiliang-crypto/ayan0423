@@ -904,3 +904,5 @@ body.app-open #desktop{visibility:hidden}
   padding:7px 14px;background:rgba(255,255,255,.92);color:#3a3a42;font-size:13px;
   box-shadow:0 2px 10px rgba(0,0,0,.12);cursor:pointer}
 .sheet .btn + .btn{margin-top:10px}
+.turn-head{display:flex;justify-content:space-between;align-items:center;margin:18px 0 4px;color:var(--muted);font-size:12px;letter-spacing:.08em}
+.turn-head button{color:var(--danger);font-size:12px;min-height:28px;padding:0 4px}
