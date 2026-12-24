@@ -2631,6 +2631,11 @@ const WORLD_ACTIONS = {
   'looks-map-reset': () => { ui.map = null;
     const cv = document.querySelector('#map-canvas');
     if (cv){ cv.style.transform = ''; cv.style.setProperty('--pin-scale', '1'); } },
+  'reality-entry-edit': id => {
+    const s = currentSession(); if (!s) return;
+    const e = s.entries.find(x => x.id === id); if (!e) return;
+    editTextSheet('编辑剧情', e.text, v => { e.text = v; e.editedAt = now(); });
+  },
   'gm-open': () => gmSheet(),
   'gm-toggle': id => {
     const g = worldState().gm.find(x => x.id === id);
@@ -2683,9 +2688,9 @@ PAGES.reality = {
     }
     ui.realityId = s.id;
     const body = s.entries.map(e => {
-      if (e.kind === 'sys') return '<p class="para sys">' + esc(e.text) + '</p>';
-      if (e.kind === 'me') return '<p class="para mine">' + esc(e.text) + '</p>';
-      return '<p class="para">' + esc(e.text) + '</p>';
+      const cls = e.kind === 'sys' ? 'para sys' : e.kind === 'me' ? 'para mine' : 'para';
+      return '<p class="' + cls + '" data-act="reality-entry-edit" data-arg="' +
+        e.id + '" title="点按编辑">' + esc(e.text) + '</p>';
     }).join('');
     return navbar('现实') + head +
     '<div class="scroll narration">' + (body || '<p class="para sys">场景已就绪，写下你的第一个动作或台词。</p>') +
@@ -3653,13 +3658,19 @@ const LIVE_ACTIONS = {
   'live-post-menu': id => {
     const post = livePost(id), me = liveMe();
     const mine = liveMyAccounts().some(a => a.id === post.authorId);
-    sheet('<h2>帖子</h2>' + (mine
-      ? '<button class="btn danger" data-act="live-post-delete" data-arg="' + id + '">删除帖子</button>'
+    sheet('<h2>帖子</h2>' +
+      '<button class="btn secondary" data-act="live-post-edit" data-arg="' + id + '">编辑帖子</button>' +
+      (mine
+      ? '<button class="btn danger" style="margin-top:10px" data-act="live-post-delete" data-arg="' + id + '">删除帖子</button>'
       : '<button class="btn secondary" data-act="live-not-interested" data-arg="' + id + '">不感兴趣</button>' +
         '<button class="btn secondary" style="margin-top:10px" data-act="live-mute" data-arg="' + post.authorId + '">静音 @' +
           esc((liveAcc(post.authorId) || {}).handle || '') + '</button>' +
         '<button class="btn danger" style="margin-top:10px" data-act="live-block" data-arg="' + post.authorId + '">屏蔽该账号</button>') +
       '<button class="btn secondary" style="margin-top:10px" data-act="sheet-close">取消</button>');
+  },
+  'live-post-edit': id => {
+    const post = livePost(id); if (!post) return;
+    editTextSheet('编辑帖子', post.text, v => { post.text = v; post.editedAt = now(); });
   },
   'live-post-delete': id => confirmSheet('删除帖子', '删除后引用它的帖子会显示「原帖不可用」。', '删除', () => {
     const post = livePost(id); if (post) post.deleted = true;
@@ -4696,6 +4707,17 @@ function normalizePreset(raw, fallbackName){
 }
 
 /* ---------- actions ---------- */
+function editTextSheet(title, initial, onSave){
+  sheet('<h2>' + esc(title) + '</h2>' +
+    '<div class="field"><textarea id="edit-text" rows="6">' + esc(initial || '') + '</textarea></div>' +
+    '<button class="btn" id="edit-save">保存</button>' +
+    '<button class="btn secondary" style="margin-top:10px" data-act="sheet-close">取消</button>');
+  $('#edit-save').onclick = () => {
+    const v = val('edit-text').trim();
+    if (!v) return toast('内容不能为空');
+    onSave(v); closeSheet(); save(); render(); toast('已保存');
+  };
+}
 const ACTIONS = {
   'back': () => goBack(),
   'sheet-close': () => { clearFormDrafts('sheet:'); closeSheet(); },
@@ -5061,11 +5083,19 @@ const ACTIONS = {
     const [cid, mid] = arg.split(':');
     const m = talkMessages(cid).find(x => x.id === mid);
     if (m) sheet('<h2>消息</h2>' +
-      '<button class="btn secondary" data-act="talk-msg-quote" data-arg="' + cid + ':' + mid + '">引用回复</button>' +
+      (m.text && !m.transfer
+        ? '<button class="btn secondary" data-act="talk-msg-edit" data-arg="' + cid + ':' + mid + '">编辑文字</button>'
+        : '') +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-msg-quote" data-arg="' + cid + ':' + mid + '">引用回复</button>' +
       '<button class="btn secondary" style="margin-top:10px" data-act="talk-msg-copy" data-arg="' + cid + ':' + mid + '">复制文字</button>' +
       '<button class="btn danger" style="margin-top:10px" data-act="talk-msg-delete" data-arg="' + cid + ':' + mid + '">删除本地记录</button>');
   },
   'quote-clear': () => { ui.quote = null; ui.quoteId = null; render(); },
+  'talk-msg-edit': arg => {
+    const [cid, mid] = arg.split(':');
+    const m = talkMessages(cid).find(x => x.id === mid);
+    if (m) editTextSheet('编辑消息', m.text, v => { m.text = v; m.editedAt = now(); });
+  },
   'talk-msg-quote': arg => {
     const [cid, mid] = arg.split(':');
     const m = talkMessages(cid).find(x => x.id === mid);
