@@ -1634,6 +1634,7 @@ async function talkReply(convId, seq){
     maybeSummarize(speakerId);
   }
   save();
+  worldTick('talk', false);
 }
 /* 现实 → Talk：结构化 talk_message 事件原样投递一次 */
 function talkDeliverFromReality(ev, sourceRef){
@@ -2788,38 +2789,79 @@ function processPendingEffects(){
   const v = currentView();
   if (v && ['feed','chat','looks'].includes(v.app)) render(true);
 }
-/* 现实一轮结束后：角色分开后才可能发 Talk/Live，并更新 Looks 心情活动。
-   延时投递，避免「在一起互相玩手机」；每角色 30 分钟冷却，概率触发。 */
-async function realityAftermath(session, visible){
-  const cid = (session.charIds || [])[0]; if (!cid) return;
-  const cfg = apiConfig('chat'); if (!cfg.base || !cfg.model) return;
-  state.aftermathAt = state.aftermathAt || {};
-  if (now() - (state.aftermathAt[cid] || 0) < 30 * 60000) return;
-  if (Math.random() > 0.65) return;
-  state.aftermathAt[cid] = now();
-  const c = charById(cid);
-  const prompt = '刚发生的一段现实场景（地点：' + session.place + '）：\n' + visible.slice(0, 1200) +
-    '\n\n角色卡：\n' + charCardText(c) +
-    '\n\n请以该角色身份，决定场景之后分开时 TA 会做的事。只输出一个 JSON 对象，不要 Markdown：' +
-    '{"mood":"此刻心情，短","activity":"接下来在做什么，短","talk":"分开后可能在 Talk 给 User 发的一句私信，≤40字即时消息口吻，无旁白；不想发填 null",' +
-    '"live":"可能在 Live 发的一条公开帖子，≤120字，不得泄露私密约会/私聊细节，可含蓄呼应今天的事；不想发填 null"}' +
-    '\n严格按角色性格，禁止 OOC 和鸡汤抒情腔。talk 与 live 至少一个为 null 也可以，两个都 null 表示 TA 什么都不发。';
+/* 世界 API = 环境导演：统一维护每个角色的地点/心情/身体/活动（Looks），
+   并决定现实之后分开时角色是否发 Talk/Live（延时投递，避免在一起玩手机）。
+   触发点：现实一轮结束、Talk 一轮回复后、打开 Looks 且状态过期、手动刷新、定时检查。
+   聊天/现实 API 只负责演，环境状态只由世界 API 写，避免互相打架。 */
+let worldTickBusy = false;
+async function worldTick(reason, force){
+  if (worldTickBusy) return false;
+  const cfg = apiConfig('world'); if (!cfg.base || !cfg.model) return false;
+  const cast = (worldState().setup.castIds || []).filter(id => charById(id));
+  const ids = cast.length ? cast : state.chars.map(c => c.id);
+  if (!ids.length) return false;
+  const last = state.worldTickAt || 0;
+  if (!force && now() - last < 10 * 60000) return false;
+  worldTickBusy = true;
   try {
-    const raw = await callAI('chat', cid, prompt, '你只输出协议 JSON，不输出解释。');
-    const m = raw.match(/\{[\s\S]*\}/); if (!m) return;
+    const sess = state.reality.sessions[state.reality.sessions.length - 1];
+    const recentReality = sess ? sess.entries.slice(-6).map(e => e.text).join('\n').slice(0, 1500) : '';
+    const recentTalk = ids.map(id => {
+      const ms = (state.chats[id] || []).slice(-4)
+        .map(m => (m.from === 'me' ? 'User' : personName(id)) + '：' + (m.text || '[图片/转账]')).join('\n');
+      return ms ? '与' + personName(id) + '的 Talk：\n' + ms : '';
+    }).filter(Boolean).join('\n').slice(0, 1200);
+    const cur = ids.map(id => {
+      const st = state.charStates[id] || {};
+      return { personId: id, name: personName(id), place: st.place || '', mood: st.mood || '',
+        body: st.body || '', activity: st.activity || '' };
+    });
+    const prompt = '你是 ayan 的世界环境导演，只维护环境状态，不演剧情、不替任何人说话。\n' +
+      '当前真实时间：' + new Date().toLocaleString('zh-CN') + '。触发原因：' + reason + '。\n' +
+      '角色卡：\n' + ids.map(id => charCardText(charById(id))).join('\n---\n') + '\n' +
+      '当前状态：' + JSON.stringify(cur) + '\n' +
+      (recentReality ? '最近现实剧情：\n' + recentReality + '\n' : '') +
+      (recentTalk ? '最近 Talk：\n' + recentTalk + '\n' : '') +
+      '手机上最近的事：' + JSON.stringify(crossAppContext(ids)) + '\n' +
+      '请根据时间流逝、作息、剧情与聊天，更新每个角色此刻的状态。只输出一个 JSON 对象，不要 Markdown：\n' +
+      '{"states":[{"personId":"原样ID","place":"只写地点名，不要带时间词","mood":"心情，短","body":"身体状况，短","activity":"正在做什么，短"}],' +
+      '"effects":[{"personId":"ID","type":"talk或live","text":"内容"}]}\n' +
+      '规则：states 必须覆盖全部角色，mood/body 不得填未知；与 User 在一起时 activity 写与 User 相关的事；' +
+      'effects 只在触发原因为现实剧情结束、且角色分开后自然会发时才给（talk≤40字私信口吻，live≤120字公开帖子不泄露私密细节），' +
+      '其余情况 effects 填 []。严格按角色性格，禁止 OOC。';
+    const raw = await callAI('world', null, prompt, '你只输出协议 JSON，不输出解释。');
+    const m = raw.match(/\{[\s\S]*\}/); if (!m) return false;
     const r = JSON.parse(m[0]);
-    state.charStates[cid] = Object.assign({}, state.charStates[cid], {
-      mood: String(r.mood || '').slice(0, 30) || (state.charStates[cid] || {}).mood || '',
-      activity: String(r.activity || '').slice(0, 60) || '与你见面中', updatedAt: now() });
-    const delay = (2 + Math.floor(Math.random() * 4)) * 60000;
-    if (r.talk && String(r.talk).trim())
-      pendingEffects().push({ id: C.uid('fx'), type: 'talk', charId: cid,
-        text: String(r.talk).trim().slice(0, 40), dueAt: now() + delay });
-    if (r.live && String(r.live).trim())
-      pendingEffects().push({ id: C.uid('fx'), type: 'live', charId: cid,
-        text: String(r.live).trim().slice(0, 200), dueAt: now() + delay + 60000 });
+    let changed = false;
+    for (const st of (r.states || [])){
+      if (!ids.includes(st.personId)) continue;
+      state.charStates[st.personId] = Object.assign({}, state.charStates[st.personId], {
+        place: String(st.place || '').replace(/^(早上|上午|中午|下午|晚上|夜里|凌晨)/, '').slice(0, 40) ||
+          (state.charStates[st.personId] || {}).place || '',
+        mood: String(st.mood || '').slice(0, 30),
+        body: String(st.body || '').slice(0, 30),
+        activity: String(st.activity || '').slice(0, 60),
+        updatedAt: now() });
+      changed = true;
+    }
+    if (reason === 'reality'){
+      state.aftermathAt = state.aftermathAt || {};
+      for (const e of (r.effects || []).slice(0, 2)){
+        if (!ids.includes(e.personId) || !e.text) continue;
+        if (now() - (state.aftermathAt[e.personId] || 0) < 30 * 60000) continue;
+        state.aftermathAt[e.personId] = now();
+        pendingEffects().push({ id: C.uid('fx'), type: e.type === 'live' ? 'live' : 'talk',
+          charId: e.personId, text: String(e.text).trim().slice(0, e.type === 'live' ? 200 : 40),
+          dueAt: now() + (2 + Math.floor(Math.random() * 4)) * 60000 });
+      }
+    }
+    state.worldTickAt = now();
     save();
-  } catch(e){ /* 后续影响生成失败不打扰剧情 */ }
+    const v = currentView();
+    if (changed && v && v.app === 'looks') render(true);
+    return changed;
+  } catch(e){ return false; }
+  finally { worldTickBusy = false; }
 }
 async function sendReality(){
   const s = currentSession(); if (!s) return;
@@ -2862,7 +2904,7 @@ async function sendReality(){
         { place: s.place, activity:'与你见面中', updatedAt: now() });
     }
     if (!s.charIds.length) applyWorldEvents(null, visible, events, entry.id);
-    realityAftermath(s, visible);
+    worldTick('reality', true);
   } catch(e){
     toast(e.message + '（你的输入已保留在场景中，可再次发送续写）');
   }
@@ -5329,17 +5371,10 @@ const ACTIONS = {
   /* looks */
   'looks-char': id => { ui.looksChar = id; render(); },
   'looks-refresh': async id => {
-    if (!requireSetup('chat')) return;
     toast('正在看看 ' + personName(id) + ' 在做什么…');
-    try {
-      const raw = await callAI('chat', id, null,
-        '根据角色作息与当前时间，推断角色此刻的状态。只输出一个 ```ayan-events 代码块，含一条 ' +
-        '{"type":"location","place":"地点","mood":"心情","activity":"活动"}，正文留空。不要编造与用户的新约定。');
-      const { events } = C.splitMachineEvents(raw);
-      applyWorldEvents(id, '', events, 'looks');
-      if (!events.length) toast('暂时看不清 TA 在做什么');
-      save(); render();
-    } catch(e){ toast(e.message); }
+    const ok = await worldTick('looks', true);
+    if (!ok) toast('暂时看不清 TA 在做什么（检查世界准备 API 配置）');
+    render();
   },
   /* feed */
   'post-new': () => {
@@ -5845,6 +5880,7 @@ document.addEventListener('pointerup', e => {
 });
 setInterval(() => {
   processPendingEffects();
+  if (now() - (state.worldTickAt || 0) > 30 * 60000) worldTick('timer', false);
   const v = currentView();
   if (v && v.app === 'food' && (v.page === 'status' || v.page === 'orders' || v.page === 'home') &&
       !($('#sheet-root') && $('#sheet-root').innerHTML)) render(true);
@@ -5975,6 +6011,7 @@ document.addEventListener('visibilitychange', () => {
   await loadState();
   C.advanceOrders(state, now());
   processPendingEffects();
+  if (now() - (state.worldTickAt || 0) > 30 * 60000) setTimeout(() => worldTick('open', false), 1500);
   renderDesktop();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
     navigator.serviceWorker.register('sw.js').catch(() => {});
