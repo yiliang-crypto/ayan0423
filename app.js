@@ -166,7 +166,8 @@ function defaultState(){
                defaultPreset('现实默认', '你是线下场景主持人：描写环境、角色动作与对白，留出用户下一步选择；不代替用户决定或说话，不擅自跳到未来。') ],
     presetFor: { chat: null, reality: null },
     api: { chat: { base:'', model:'', rememberKey:false },
-           reality: { useChat:true, base:'', model:'', rememberKey:false } },
+           reality: { useChat:true, base:'', model:'', rememberKey:false },
+           world: { useReality:true, base:'', model:'', rememberKey:false } },
     charStates: {},                  // charId -> {place,mood,body,activity,updatedAt,x,y}
     summaries: {},                   // charId -> [{at,text,upto}]
     guideDismissed: false,
@@ -523,7 +524,14 @@ function requireSetup(kind){
 }
 
 /* ---------- AI ---------- */
+function apiWorld(){ if (!state.api.world)
+  state.api.world = { useReality:true, base:'', model:'', rememberKey:false };
+  return state.api.world; }
 function apiConfig(kind){
+  if (kind === 'world' && !apiWorld().useReality){
+    const w = apiWorld();
+    return { base: w.base, model: w.model, key: getKey('world') };
+  }
   if ((kind === 'reality' || kind === 'world') && !state.api.reality.useChat){
     return { base: state.api.reality.base, model: state.api.reality.model, key: getKey('reality') };
   }
@@ -905,6 +913,13 @@ PAGES.settings = {
       modelField('api-rmodel','现实模型（点击获取列表）', a.reality.model, 'reality') +
       '<div class="field"><label>现实密钥</label><input type="password" id="api-rkey" placeholder="' +
         (getKey('reality') ? '已保存（留空不修改）' : 'sk-…') + '" autocomplete="off"></div>') +
+    '<div class="group-title">世界准备（开局生成环境）</div>' +
+    '<div class="group">' + switchRow('与现实共用同一 API', apiWorld().useReality, 'api-world-share') + '</div>' +
+    (apiWorld().useReality ? '' :
+      field('api-wbase','世界准备接口地址', apiWorld().base, 'inputmode="url" autocapitalize="off"') +
+      modelField('api-wmodel','世界准备模型（点击获取列表）', apiWorld().model, 'world') +
+      '<div class="field"><label>世界准备密钥</label><input type="password" id="api-wkey" placeholder="' +
+        (getKey('world') ? '已保存（留空不修改）' : 'sk-…') + '" autocomplete="off"></div>') +
     '<button class="btn" data-act="api-save">保存</button>' +
     '<button class="btn secondary" style="margin-top:10px" data-act="api-test">测试连接</button>' +
     '<button class="btn danger" style="margin-top:10px" data-act="api-clear-key">清除已保存密钥</button>' +
@@ -4832,10 +4847,11 @@ const ACTIONS = {
     const { scope, list } = ui.modelList || {};
     const model = list && list[Number(i)];
     if (!model) return;
-    if (scope === 'reality') state.api.reality.model = model;
+    if (scope === 'world') apiWorld().model = model;
+    else if (scope === 'reality') state.api.reality.model = model;
     else state.api.chat.model = model;
     Object.keys(formDrafts).forEach(k => {
-      if (k.endsWith(':api-model') || k.endsWith(':api-rmodel')) delete formDrafts[k];
+      if (k.endsWith(':api-model') || k.endsWith(':api-rmodel') || k.endsWith(':api-wmodel')) delete formDrafts[k];
     });
     persistFormDrafts();
     closeSheet(); save(); render(); toast('已选择模型 ' + model);
@@ -4843,12 +4859,12 @@ const ACTIONS = {
   'api-model-manual': scope => {
     closeSheet();
     ui.suppressModelFetch = true;
-    const input = $(scope === 'reality' ? '#api-rmodel' : '#api-model');
+    const input = $(scope === 'world' ? '#api-wmodel' : scope === 'reality' ? '#api-rmodel' : '#api-model');
     if (input){ input.focus(); input.select(); }
   },
   'api-save': () => { saveApiForm(); toast('API 配置已保存'); },
   'api-clear-key': () => confirmSheet('清除密钥', '将清除本机保存的全部 API 密钥。', '清除', () => {
-    setKey('chat',''); setKey('reality',''); toast('密钥已清除'); render();
+    setKey('chat',''); setKey('reality',''); setKey('world',''); toast('密钥已清除'); render();
   }),
   'api-test': async () => {
     saveApiForm();
@@ -5585,7 +5601,9 @@ function modelField(id, label, value, scope){
 }
 async function fetchModelList(scope){
   saveApiForm();
-  const cfg = scope === 'reality' && !state.api.reality.useChat
+  const cfg = scope === 'world' && !apiWorld().useReality
+    ? { base: apiWorld().base, key: getKey('world') }
+    : scope === 'reality' && !state.api.reality.useChat
     ? { base: state.api.reality.base, key: getKey('reality') }
     : { base: state.api.chat.base, key: getKey('chat') };
   if (!cfg.base) return toast('请先填写接口地址，再获取模型列表');
@@ -5600,7 +5618,7 @@ async function fetchModelList(scope){
       .map(m => typeof m === 'string' ? m : m && m.id).filter(Boolean).sort();
     if (!list.length) throw new Error('接口没有返回模型');
     ui.modelList = { scope, list };
-    const current = scope === 'reality' ? state.api.reality.model : state.api.chat.model;
+    const current = scope === 'world' ? apiWorld().model : scope === 'reality' ? state.api.reality.model : state.api.chat.model;
     sheet('<h2>选择模型（' + list.length + ' 个）</h2>' +
       '<div class="live-search-box standalone" style="margin:0 0 10px">' +
       '<input id="model-search" placeholder="搜索模型" autocomplete="off"></div>' +
@@ -5633,6 +5651,13 @@ function saveApiForm(){
     if ($('#api-rmodel')) a.reality.model = val('api-rmodel');
     const rk = $('#api-rkey') ? $('#api-rkey').value.trim() : '';
     if (rk) setKey('reality', rk, a.reality.rememberKey);
+  }
+  const w = apiWorld();
+  if (!w.useReality){
+    if ($('#api-wbase')) w.base = val('api-wbase');
+    if ($('#api-wmodel')) w.model = val('api-wmodel');
+    const wk = $('#api-wkey') ? $('#api-wkey').value.trim() : '';
+    if (wk) setKey('world', wk, w.rememberKey);
   }
   save();
 }
@@ -5732,6 +5757,8 @@ document.addEventListener('change', e => {
     const key = getKey('chat'); if (key) setKey('chat', key, el.checked);
   } else if (act === 'api-reality-share'){
     state.api.reality.useChat = el.checked; save(); render(); return;
+  } else if (act === 'api-world-share'){
+    apiWorld().useReality = el.checked; save(); render(); return;
   }
   save();
 });
