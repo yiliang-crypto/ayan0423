@@ -899,3 +899,7 @@ body.app-open #desktop{visibility:hidden}
 .attach-tile small{font-size:13px;color:#55555e}
 .attach-tile:active .attach-tile-icon{background:#e3e3e9}
 .btn svg{width:18px !important;height:18px !important}
+
+.map-reset{position:absolute;top:12px;right:12px;z-index:3;border:0;border-radius:999px;
+  padding:7px 14px;background:rgba(255,255,255,.92);color:#3a3a42;font-size:13px;
+  box-shadow:0 2px 10px rgba(0,0,0,.12);cursor:pointer}

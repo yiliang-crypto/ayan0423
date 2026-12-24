@@ -2628,6 +2628,9 @@ const WORLD_ACTIONS = {
         '继续', () => { w.status = 'draft'; w.id = ''; w.stages = {}; save(); render(); });
     }
   },
+  'looks-map-reset': () => { ui.map = null;
+    const cv = document.querySelector('#map-canvas');
+    if (cv){ cv.style.transform = ''; cv.style.setProperty('--pin-scale', '1'); } },
   'gm-open': () => gmSheet(),
   'gm-toggle': id => {
     const g = worldState().gm.find(x => x.id === id);
@@ -2820,6 +2823,7 @@ PAGES.looks = {
     if (!state.chars.length) return navbar('Looks') + '<div class="scroll">' +
       '<div class="empty"><span class="big">'+UI_ICONS.pin+'</span>还没有角色。<br>' +
       '<button data-act="char-new" style="color:var(--accent)">先添加一位角色</button></div></div>';
+    if (ui.mapChar !== cid){ ui.mapChar = cid; ui.map = null; }
     ui.looksChar = cid;
     const c = charById(cid);
     const st = state.charStates[cid] || {};
@@ -2834,6 +2838,7 @@ PAGES.looks = {
     '<div class="map-wrap" id="looks-map"><div class="map-canvas" id="map-canvas">' + fictionalMap() +
       '<div class="map-pin" style="left:' + x + '%;top:' + y + '%">' + avatarHtml(c) +
       '<div class="pin-label">' + esc(c.name) + '</div></div></div>' +
+      '<button class="map-reset" data-act="looks-map-reset">复位</button>' +
       '<div class="looks-card">' +
         '<div class="kv"><span>地点</span><b>' + esc(known ? (st.place || '未知') : '未知') + '</b></div>' +
         '<div class="kv"><span>更新时间</span><span>' + (st.updatedAt ? fmtDay(st.updatedAt) : '—') + '</span></div>' +
@@ -5767,6 +5772,11 @@ document.addEventListener('visibilitychange', () => {
   const end = e => { pointers.delete(e.pointerId); if (!pointers.size) drag = null; };
   document.addEventListener('pointerup', end);
   document.addEventListener('pointercancel', end);
+  document.addEventListener('dblclick', e => {
+    if (!e.target.closest('#looks-map')) return;
+    ui.map = null; const cv = $('#map-canvas');
+    if (cv){ cv.style.transform = ''; cv.style.setProperty('--pin-scale', '1'); }
+  });
   document.addEventListener('wheel', e => {
     if (!e.target.closest('#looks-map')) return;
     const m = ui.map = ui.map || { x:0, y:0, scale:1 };
