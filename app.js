@@ -722,7 +722,7 @@ PAGES.contacts = {
       '<button class="row" data-act="char-open" data-arg="' + c.id + '">' + avatarHtml(c) +
       '<span class="grow"><div>' + esc(c.name) + '</div><div class="sub">' +
       esc([c.job, c.relation].filter(Boolean).join(' · ') || '点击查看') + '</div></span><span class="chev">›</span></button>').join('') + '</div>'
-      : '<div class="empty"><span class="big">👤</span>还没有角色。<br>点右上角 ＋ 添加第一位角色，只有姓名必填。</div>') +
+      : '<div class="empty"><span class="big">'+TALK_ICONS.person+'</span>还没有角色。<br>点右上角 ＋ 添加第一位角色，只有姓名必填。</div>') +
     '</div>';
   },
   userEdit(){
@@ -833,7 +833,7 @@ PAGES.settings = {
       '" data-act="inv-filter" data-arg="' + f + '">' + f + '</button>').join('') + '</div>' +
     (list.length ? '<div class="group" style="padding:14px"><div class="item-grid">' +
       list.map(itemCell).join('') + '</div></div>'
-      : '<div class="empty"><span class="big">🎒</span>这里还没有物品。<br>点右上角添加已有物品，或等角色送你礼物。</div>') +
+      : '<div class="empty"><span class="big">'+UI_ICONS.backpack+'</span>这里还没有物品。<br>点右上角添加已有物品，或等角色送你礼物。</div>') +
     '</div>';
   },
   itemOpen(p){
@@ -934,7 +934,7 @@ PAGES.settings = {
         ? ' · 绑定 ' + b.boundCharIds.map(personName).join('、') : ' · 全部角色') + '</div></span>' +
       '<span class="chev">›</span></button>' +
       switchRow('启用整本书', b.enabled !== false, 'wb-toggle', b.id) + '</div>').join('')
-      : '<div class="empty"><span class="big">📖</span>还没有世界书。可以直接导入 SillyTavern（酒馆）导出的 JSON，或手动新建；也可以留空。</div>') +
+      : '<div class="empty"><span class="big">'+UI_ICONS.book+'</span>还没有世界书。可以直接导入 SillyTavern（酒馆）导出的 JSON，或手动新建；也可以留空。</div>') +
     '</div>';
   },
   worldbook(p){
@@ -1264,6 +1264,29 @@ const TALK_ICONS = {
   camera: talkIcon('<path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/>' +
     '<circle cx="12" cy="13.5" r="3.4"/>')
 };
+
+const UI_ICONS = {
+  bell: talkIcon('<path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 3h-15Z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>'),
+  clip: talkIcon('<path d="m20 12.5-8.2 8.2a5 5 0 0 1-7-7L13 5.5a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.8 1.8 0 0 1-2.6-2.6l7.3-7.3"/>'),
+  gift: talkIcon('<rect x="4" y="10" width="16" height="4"/><path d="M6 14v7h12v-7M12 10v11M12 10a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z"/>'),
+  bag: talkIcon('<path d="M5 8h14l-1 12.5H6Z"/><path d="M8.5 10V6.5a3.5 3.5 0 0 1 7 0V10"/>'),
+  cart: talkIcon('<path d="M3 4h2.5l2.2 11h10.6l2-8H6.2"/><circle cx="9.5" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/>'),
+  trash: talkIcon('<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/>'),
+  gear: talkIcon('<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>'),
+  pin: talkIcon('<path d="M12 21s-6.5-5.4-6.5-10.5a6.5 6.5 0 1 1 13 0C18.5 15.6 12 21 12 21Z"/><circle cx="12" cy="10.5" r="2.3"/>'),
+  book: talkIcon('<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5Z"/><path d="M5 18V4.5M19 18H6.5A1.5 1.5 0 0 0 5 19.5"/>'),
+  door: talkIcon('<path d="M5 21V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v17M3.5 21h17"/><circle cx="13.2" cy="12" r=".8" fill="currentColor"/>'),
+  sprout: talkIcon('<path d="M12 21v-8"/><path d="M12 13c0-3.5-2.5-5.5-6.5-5.5 0 4 2 6.5 6.5 5.5Zm0-2c0-3.5 2.5-5.5 6.5-5.5 0 4-2 6.5-6.5 5.5Z"/>'),
+  flower: talkIcon('<circle cx="12" cy="12" r="2.2"/><path d="M12 9.8c-2-1-2.6-3.4-1.4-5.3 1.9 1 2.4 3.4 1.4 5.3Zm2.2 1.2c1-2 3.4-2.6 5.3-1.4-1 1.9-3.4 2.4-5.3 1.4Zm-.8 2.4c2 1 2.6 3.4 1.4 5.3-1.9-1-2.4-3.4-1.4-5.3Zm-2.4-.8c-1 2-3.4 2.6-5.3 1.4 1-1.9 3.4-2.4 5.3-1.4Z"/>'),
+  backpack: talkIcon('<path d="M6 20v-9a6 6 0 1 1 12 0v9Z"/><path d="M9 20v-5h6v5M9.5 6.5A2.5 2.5 0 0 1 12 4a2.5 2.5 0 0 1 2.5 2.5"/>'),
+  receipt: talkIcon('<path d="M6 3h12v18l-2-1.4L14 21l-2-1.4L10 21l-2-1.4L6 21Z"/><path d="M9 8h6M9 12h6"/>'),
+  pot: talkIcon('<path d="M4 11h16M5.5 11v6a3 3 0 0 0 3 3h7a3 3 0 0 0 3-3v-6M9 7.5c0-1.5 6-1.5 6 0"/>'),
+  bike: talkIcon('<circle cx="6" cy="17" r="3.2"/><circle cx="18" cy="17" r="3.2"/><path d="M6 17l3.5-7H14l4 7M9.5 10 8 6H5.5"/>'),
+  home: talkIcon('<path d="m4 11 8-7 8 7M6.5 9.5V20h11V9.5"/>'),
+  utensils: talkIcon('<path d="M7 3v7M4.5 3v4a2.5 2.5 0 0 0 5 0V3M7 10v11M17 3c-1.8 1.5-2.5 4-2.5 6.5 0 2 1 3 2.5 3V21"/>'),
+  envelope: talkIcon('<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>')
+};
+
 function talkBottomNav(active){
   const item = (key, icon, label, act) =>
     '<button class="talk-nav-item' + (active === key ? ' on' : '') + '" data-act="' + act +
@@ -1352,7 +1375,7 @@ PAGES.chat = {
       '<span>‹</span>' + (totalUnread ? '<i>' + totalUnread + '</i>' : '') + '</button>' +
       '<button class="talk-thread-who" data-act="talk-conv-info" data-arg="' + convId + '">' +
       talkConvAvatar(convId) + '<span class="talk-name-pill">' + esc(talkConvName(convId)) + ' ›</span></button>' +
-      '<button class="talk-head-btn" data-act="talk-conv-menu" data-arg="' + convId + '" aria-label="会话设置">🔔</button></header>' +
+      '<button class="talk-head-btn" data-act="talk-conv-menu" data-arg="' + convId + '" aria-label="会话设置">' + UI_ICONS.bell + '</button></header>' +
       '<div class="scroll chat-scroll talk-thread-scroll"' +
       (bg ? ' style="background:' + (bg.startsWith('data:') ? 'url(' + bg + ') center/cover' : bg) + '"' : '') + '>' +
       (msgs.length ? body : '<div class="live-empty"><p>和 ' + esc(talkConvName(convId)) + ' 的第一句话，从这里开始。</p></div>') +
@@ -1364,7 +1387,7 @@ PAGES.chat = {
       (ui.quote ? '<div class="talk-quote-bar">引用：' + esc(ui.quote.slice(0, 60)) +
         ' <button data-act="quote-clear">取消</button></div>' : '') +
       '<div class="talk-composer">' +
-      '<button class="talk-attach" data-act="talk-attach" data-arg="' + convId + '" aria-label="更多">📎</button>' +
+      '<button class="talk-attach" data-act="talk-attach" data-arg="' + convId + '" aria-label="更多">' + UI_ICONS.clip + '</button>' +
       '<div class="talk-input-wrap"><textarea rows="1" placeholder="Enter your Message here" id="chat-input">' +
       esc(meta.draft || '') + '</textarea>' +
       '<button class="talk-send" data-act="chat-send" data-arg="' + convId + '" aria-label="发送">↑</button></div></div></div>';
@@ -1759,9 +1782,9 @@ const TALK_ACTIONS = {
   }, 1400),
   'talk-attach': convId => {
     sheet('<h2>发送</h2>' +
-      '<button class="btn secondary" data-act="chat-image" data-arg="' + convId + '">🖼 图片</button>' +
-      '<button class="btn secondary" style="margin-top:10px" data-act="talk-sticker-panel" data-arg="' + convId + '">🧸 表情包</button>' +
-      '<button class="btn secondary" style="margin-top:10px" data-act="talk-transfer-open" data-arg="' + convId + '">🧧 转账</button>');
+      '<button class="btn secondary" data-act="chat-image" data-arg="' + convId + '">' + TALK_ICONS.image + ' 图片</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-sticker-panel" data-arg="' + convId + '">' + TALK_ICONS.smile + ' 表情包</button>' +
+      '<button class="btn secondary" style="margin-top:10px" data-act="talk-transfer-open" data-arg="' + convId + '">' + UI_ICONS.envelope + ' 转账</button>');
   },
   'talk-sticker-panel': convId => {
     const list = talkState().stickers.slice()
@@ -2009,7 +2032,7 @@ function worldGate(){
   return ['draft', 'preparing', 'ready', 'failed'].includes(w.status);
 }
 function worldEmptyPage(title){
-  return navbar(title) + '<div class="scroll"><div class="empty"><span class="big">🌱</span>' +
+  return navbar(title) + '<div class="scroll"><div class="empty"><span class="big">'+UI_ICONS.sprout+'</span>' +
     '当前世界还没有准备好。<br>请先在「现实」中填写世界设定并准备环境。' +
     '<button class="btn" style="margin-top:14px" data-act="world-goto-reality">前往现实</button></div></div>';
 }
@@ -2647,7 +2670,7 @@ PAGES.reality = {
       ' <button data-act="world-setup-open" style="color:var(--muted);min-height:28px">世界</button></div></div>' +
       '<button class="gm-fab" data-act="gm-open" aria-label="GM 指令">GM</button>';
     if (!s){
-      return navbar('现实') + head + '<div class="scroll"><div class="empty"><span class="big">🚪</span>' +
+      return navbar('现实') + head + '<div class="scroll"><div class="empty"><span class="big">'+UI_ICONS.door+'</span>' +
         '这是线下相处的地方。选一位在场角色和起始地点，就可以推门进去了。<br>' +
         '<button class="btn" style="margin-top:14px" data-act="reality-setup">选择角色与地点</button></div></div>';
     }
@@ -2791,7 +2814,7 @@ PAGES.looks = {
   home(p){
     const cid = p.charId || ui.looksChar || (state.chars[0] && state.chars[0].id);
     if (!state.chars.length) return navbar('Looks') + '<div class="scroll">' +
-      '<div class="empty"><span class="big">📍</span>还没有角色。<br>' +
+      '<div class="empty"><span class="big">'+UI_ICONS.pin+'</span>还没有角色。<br>' +
       '<button data-act="char-new" style="color:var(--accent)">先添加一位角色</button></div></div>';
     ui.looksChar = cid;
     const c = charById(cid);
@@ -3235,7 +3258,7 @@ PAGES.feed = {
       '<header class="live-profile-top"><button class="live-top-btn" data-act="back" aria-label="返回">‹</button>' +
       '<span class="grow"></span>' +
       (isSelf ? '<button class="live-top-btn" data-act="live-tab-search" aria-label="搜索">' + LIVE_ICONS.search + '</button>' +
-        '<button class="live-top-btn" data-act="live-account-panel" aria-label="账号设置">⚙</button>' : '') +
+        '<button class="live-top-btn" data-act="live-account-panel" aria-label="账号设置">' + UI_ICONS.gear + '</button>' : '') +
       '</header>' +
       '<div class="scroll live-scroll"><section class="live-profile">' +
         '<div class="live-profile-row"><div class="grow">' +
@@ -3249,7 +3272,7 @@ PAGES.feed = {
           '<div class="live-profile-stats"><span><b>' + followingCount + '</b> 关注</span>' +
           '<span><b>' + liveFollowers(acc.id) + '</b> 粉丝</span></div></div>' +
           liveAvatar(acc, 'big') + '</div>' +
-        (acc.pinned ? '<div class="live-pinned">📌 ' + esc(acc.pinned) + '</div>' : '') +
+        (acc.pinned ? '<div class="live-pinned">' + UI_ICONS.pin + ' ' + esc(acc.pinned) + '</div>' : '') +
         '<div class="live-profile-actions">' +
           (isSelf
             ? '<button data-act="live-edit-profile">编辑主页</button>' +
@@ -3438,7 +3461,7 @@ function liveOpenCompose(opts){
       esc((L.drafts[key] && L.drafts[key].text) || '') + '</textarea>' +
     '<div class="live-compose-suggest" id="live-suggest"></div>' +
     '<div class="live-compose-images" id="live-compose-images"></div>' +
-    '<div class="live-compose-tools"><button data-act="live-compose-image">🖼 图片</button>' +
+    '<div class="live-compose-tools"><button data-act="live-compose-image">' + TALK_ICONS.image + ' 图片</button>' +
     '<span>输入 @ 提及 · # 话题</span></div></div>');
   const renderImages = () => {
     $('#live-compose-images').innerHTML = ui.liveCompose.images.map((src, i) =>
@@ -4013,7 +4036,7 @@ PAGES.album = {
     (state.photos.length
       ? '<div class="photo-grid">' + state.photos.map(ph =>
           '<button data-act="album-open" data-arg="' + ph.id + '"><img src="' + ph.dataUrl + '" alt=""></button>').join('') + '</div>'
-      : '<div class="empty"><span class="big">🌼</span>相册还是空的。点右上角从设备添加照片，头像、壁纸、动态和聊天都能用。</div>') +
+      : '<div class="empty"><span class="big">'+UI_ICONS.flower+'</span>相册还是空的。点右上角从设备添加照片，头像、壁纸、动态和聊天都能用。</div>') +
     '</div>';
   }
 };
@@ -4069,7 +4092,7 @@ function mallTabs(active){
     '<span class="mall-tab-icon">' + icon + '</span><span>' + label + '</span></button>';
   return '<nav class="mall-tabs">' +
     tab('home','▦','SHOP','mall-home') +
-    tab('cart','🛒','CART' + (n ? ' ' + n : ''),'shop-cart') +
+    tab('cart',UI_ICONS.cart,'CART' + (n ? ' ' + n : ''),'shop-cart') +
     tab('orders','▤','ORDERS','orders-open') +
     tab('wallet','◎','WALLET','mall-wallet') + '</nav>';
 }
@@ -4080,7 +4103,7 @@ PAGES.shop = {
       (ui.shopCat === '全部' || p.cat === ui.shopCat) && (!q || p.name.toLowerCase().includes(q)));
     if (ui.shopFilter === 'fav') list = list.filter(p => state.shopFavs.includes(p.id));
     if (ui.shopFilter === 'fast') list = list.filter(p => p.eta <= 1440);
-    const catIcon = { '全部':'♥','生活':'⌂','服饰':'✦','数码':'◎','礼物':'🎁','食品':'●' };
+    const catIcon = { '全部':'♥','生活':'⌂','服饰':'✦','数码':'◎','礼物':UI_ICONS.gift,'食品':'●' };
     return '<div class="mall-page">' +
     '<div class="scroll mall-scroll">' +
       '<div class="mall-toprow"><button class="mall-back" data-act="back" aria-label="返回桌面">‹</button>' +
@@ -4278,7 +4301,7 @@ function foodHeader(headline){
 function foodCartFab(){
   const n = cartCount(ui.cartFood.items);
   if (!n) return '';
-  return '<button class="food-fab" data-act="food-cart"><span class="food-fab-bag">🛍</span>' +
+  return '<button class="food-fab" data-act="food-cart"><span class="food-fab-bag">'+UI_ICONS.bag+'</span>' +
     money(foodCartTotal()) + '<i>' + n + '</i></button>';
 }
 PAGES.food = {
@@ -4358,7 +4381,7 @@ PAGES.food = {
           '<button data-act="dish-qty-dec">−</button><b>' + qty + '</b>' +
           '<button data-act="dish-qty-inc">＋</button></span>' +
           '<button class="food-add-btn" data-act="dish-add" data-arg="' + s.id + ':' + m.id + '">' +
-          '<span>🛍 加入餐车</span><b>' + money(unit * qty) + '</b></button></div>' +
+          '<span>' + UI_ICONS.bag + ' 加入餐车</span><b>' + money(unit * qty) + '</b></button></div>' +
       '</div>' +
     '</div></div>';
   },
@@ -4378,7 +4401,7 @@ PAGES.food = {
     return '<div class="food-page"><div class="scroll food-scroll food-order-scroll">' +
       '<div class="food-order-head"><button class="food-back" data-act="back" aria-label="返回">←</button>' +
       '<div class="food-order-title">MY ORDER</div>' +
-      (lines.length ? '<button class="food-trash" data-act="food-cart-clear" aria-label="清空">🗑</button>' : '<span style="width:44px"></span>') + '</div>' +
+      (lines.length ? '<button class="food-trash" data-act="food-cart-clear" aria-label="清空">' + UI_ICONS.trash + '</button>' : '<span style="width:44px"></span>') + '</div>' +
       '<div class="food-mode"><button class="' + (mode === 'delivery' ? 'on' : '') + '" data-act="food-mode" data-arg="delivery">DELIVERY 外卖</button>' +
       '<button class="' + (mode === 'pickup' ? 'on' : '') + '" data-act="food-mode" data-arg="pickup">DINE-IN 自取</button></div>' +
       (lines.length && s
@@ -4393,7 +4416,7 @@ PAGES.food = {
           '<div class="food-total"><span>Total</span><b>' + money(total) + '</b></div></div>' +
           '<p class="food-note">虚拟钱包余额 ' + money(state.wallet.balance) + ' · 模拟订单，不会真实配送</p>' +
           '<button class="food-pay" data-act="food-checkout"><span>PAY NOW</span><b>' + money(total) + '</b></button>'
-        : '<div class="empty"><span class="big">🍱</span>餐车是空的，先去选一家店。</div>') +
+        : '<div class="empty"><span class="big">'+UI_ICONS.utensils+'</span>餐车是空的，先去选一家店。</div>') +
     '</div></div>';
   },
   orders(){
@@ -4431,11 +4454,11 @@ PAGES.food = {
       '<div class="food-order-title">ORDER STATUS</div><span style="width:44px"></span></div>' +
       '<div class="food-status-hero">' +
         '<div class="food-status-big">' + (status === '已取消' ? '已取消' :
-          status === '已送达' ? '已送达 🎉' : '约 ' + remainMin + ' 分钟送达') + '</div>' +
+          status === '已送达' ? '已送达' : '约 ' + remainMin + ' 分钟送达') + '</div>' +
         '<div class="food-status-sub">' + esc(o.shopName) + ' · ' + status +
           (status !== '已取消' && status !== '已送达' ? ' · 预计 ' + fmt(o.createdAt + totalMs) + ' 到' : '') + '</div>' +
         '<div class="food-progress"><span style="width:' + Math.round(frac * 100) + '%"></span></div>' +
-        '<div class="food-progress-icons"><span>🧾</span><span>🍳</span><span>🛵</span><span>🏠</span></div>' +
+        '<div class="food-progress-icons"><span>'+UI_ICONS.receipt+'</span><span>'+UI_ICONS.pot+'</span><span>'+UI_ICONS.bike+'</span><span>'+UI_ICONS.home+'</span></div>' +
       '</div>' +
       '<div class="food-timeline">' + stages.map((st, i) => {
         const stateCls = status === '已取消' ? '' : i < idx ? 'done' : i === idx ? 'current' : '';
@@ -4446,7 +4469,7 @@ PAGES.food = {
           '<small>' + st.desc + '</small></span>' +
           '<span class="food-stage-time">' + (status === '已取消' ? '' : fmt(t)) + '</span></div>';
       }).join('') + '</div>' +
-      (idx === 2 ? '<div class="food-rider"><span class="food-rider-emoji">🛵</span>' +
+      (idx === 2 ? '<div class="food-rider"><span class="food-rider-emoji">'+UI_ICONS.bike+'</span>' +
         '<span class="grow"><b>模拟骑手 · 小饭</b><small>正在赶往「' + esc(o.place || '家里') + '」，请保持电话畅通（模拟）</small></span></div>' : '') +
       '<div class="food-sum">' + o.items.map(i =>
         '<div><span>' + esc(i.name) + ' ×' + i.qty + '</span><b>' + money(i.price * i.qty) + '</b></div>').join('') +
