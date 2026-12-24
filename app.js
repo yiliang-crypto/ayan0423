@@ -524,7 +524,7 @@ function requireSetup(kind){
 
 /* ---------- AI ---------- */
 function apiConfig(kind){
-  if (kind === 'reality' && !state.api.reality.useChat){
+  if ((kind === 'reality' || kind === 'world') && !state.api.reality.useChat){
     return { base: state.api.reality.base, model: state.api.reality.model, key: getKey('reality') };
   }
   return { base: state.api.chat.base, model: state.api.chat.model, key: getKey('chat') };
@@ -552,6 +552,13 @@ function visibleHistory(charId, limit){
   return sum.concat(evs, lines).join('\n');
 }
 function buildMessages(kind, charId, userText, extraSystem){
+  if (kind === 'world'){
+    /* 世界生成走纯 JSON 通道：不带酒馆预设/世界书/剧情指令，避免模型切回扮演模式 */
+    const msgs = [];
+    if (extraSystem) msgs.push({ role: 'system', content: extraSystem });
+    if (userText != null) msgs.push({ role: 'user', content: userText });
+    return { msgs, preset: { temperature: 0.7 } };
+  }
   const preset = state.presets.find(p => p.id === state.presetFor[kind]) || state.presets[0];
   const historyText = charId ? visibleHistory(charId) : '';
   const triggerText = historyText + '\n' + (userText || '');
@@ -2023,8 +2030,7 @@ function worldValidateEnvelope(raw, req){
     }
   }
   if (!obj) return { error: 'bad-json' };
-  if (obj.v !== 1 || obj.worldId !== req.worldId || obj.jobId !== req.jobId ||
-      obj.task !== req.task) return { error: 'envelope-mismatch' };
+  if (obj.task && obj.task !== req.task) return { error: 'envelope-mismatch' };
   if (!['ok', 'needs_input', 'error'].includes(obj.status)) return { error: 'bad-status' };
   if (obj.status !== 'ok')
     return { error: obj.status, issues: Array.isArray(obj.issues) ? obj.issues : [] };
@@ -2057,13 +2063,15 @@ async function callWorldTask(task, input){
   const req = { v: 1, worldId: w.id, jobId: C.uid('job'), task, input };
   let lastError = '';
   for (let attempt = 0; attempt < 3; attempt++){
-    const raw = await callAI('reality', null,
+    const raw = await callAI('world', null,
       JSON.stringify({ request: req }) +
       (attempt ? '\n上次输出不合格（' + lastError + '），请严格按协议重写。' : ''),
       WORLD_SYSTEM);
     const { visible } = C.splitMachineEvents(raw);
     const checked = worldValidateEnvelope(visible, req);
     if (checked.result) return checked.result;
+    if (task === 'world.history' && attempt === 2 && visible.trim().length > 80)
+      return { outline: visible.trim().slice(0, 1500), events: [] };
     if (checked.error === 'needs_input')
       throw new Error('设定有冲突：' + (checked.issues || [])
         .map(i => (i.field || '') + ' ' + (i.reason || '')).join('；'));
