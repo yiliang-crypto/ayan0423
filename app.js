@@ -2193,6 +2193,37 @@ function collectWorldSetup(){
   return w.setup;
 }
 
+
+/* 世界时间：User 没明确要求时，AI 可自由定；模型没给或格式松散时程序兜底，不卡流程 */
+function normalizeSeedTime(seed, setup, realNow){
+  const candidates = [seed.now, seed.startTime, seed.datetime, seed.dateTime,
+    seed.today, seed.date, seed.time, seed.currentTime];
+  for (const c of candidates){
+    if (!c) continue;
+    const text = String(c).trim();
+    let ms = Date.parse(text);
+    if (!isNaN(ms)) return new Date(ms).toISOString();
+    const m = text.match(/(\d{4})\s*[-年\/](\d{1,2})\s*[-月\/](\d{1,2})日?\s*(?:(\d{1,2})[:时](\d{2})?)?/);
+    if (m){
+      const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 12), +(m[5] || 0));
+      if (!isNaN(d)) return d.toISOString();
+    }
+    const t = text.match(/^(\d{1,2}):(\d{2})$/);
+    if (t){
+      const d = new Date(realNow);
+      d.setHours(+t[1], +t[2], 0, 0);
+      return d.toISOString();
+    }
+  }
+  const setupText = ((setup && setup.extra) || '') + ' ' + ((setup && setup.world) || '');
+  const m = setupText.match(/(\d{4})\s*[-年\/](\d{1,2})\s*[-月\/](\d{1,2})日?/);
+  if (m){
+    const d = new Date(+m[1], +m[2] - 1, +m[3], 12, 0);
+    if (!isNaN(d)) return d.toISOString();
+  }
+  return new Date(realNow).toISOString();
+}
+
 async function worldPrepare(){
   const w = worldState();
   const s = collectWorldSetup();
@@ -2239,10 +2270,11 @@ async function worldPrepare(){
       world: s.world, castIds: s.castIds, style: s.style, pairing: s.pairing,
       extra: s.extra, autoNpc: s.autoNpc === 'yes',
       namedNpcs: named,
+      timePolicy: '除非 extra/world 明确指定日期或时刻，否则由你按题材、季节与开场处境自由选一个合理的起始日期与时刻，填入 now（ISO 格式即可，不必精确到秒）。',
       user: { id: 'user', name: state.user.name, bio: state.user.bio || '' },
       cast: cast.map(c => ({ id: c.id, name: c.name, bio: c.bio || c.job || '',
         personality: c.personality || '' })), lore: [] }));
-    if (!seed.now) throw new Error('世界档案缺少时间');
+    seed.now = normalizeSeedTime(seed, s, now());
     seed.places = (Array.isArray(seed.places) ? seed.places : [])
       .map((p, i) => ({ ref: p.ref || p.id || ('p' + (i + 1)), name: p.name || '地点' + (i + 1) }));
     if (!seed.places.length) seed.places = [{ ref: 'p1', name: seed.region || '开场地点' }];
