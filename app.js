@@ -2306,7 +2306,7 @@ async function worldPrepare(){
       facts: (seed.constraints || []).concat([s.extra].filter(Boolean)),
       forbidden: ['擅自确认重大感情关系、债务或交易'] }));
     const liveAcc = await run('live.accounts', () => callWorldTask('live.accounts', {
-      expect: 'result={accounts:[{ref,name,handle,bio,kind:person或public,owner(人物id或null)}]}，每位人物一个主号，另加3-5个当地公共号。',
+      expect: 'result={accounts:[{ref,name,handle,bio,kind:main或news,owner(人物id，公共号为null)}],follows:[[fromRef,toRef]]}。User与每位人物各一个main号，另加3-5个当地news公共号。',
       region: seed.region, era: s.world, genre: [s.genre],
       people: peopleBrief().map(p => ({ id: p.id, name: p.name, note: p.bio })),
       outline: history.outline || '',
@@ -2325,17 +2325,25 @@ async function worldPrepare(){
         allowedMediaIds: [], allowedMentionIds: [], recentTexts: [] }));
       if (!tasks.length) return { version: 1, batchId: 'b1', items: [], tasks };
       const r = await callWorldTask('live.seed',
-        { version: 1, batchId: 'b1', now: seed.now, locale: 'zh-CN', tasks });
+        { expect: 'result={items:[{taskId,text,tags:[]}]}，每个task一条帖子，text不超过120字，符合该账号口吻。',
+          outline: history.outline || '',
+          version: 1, batchId: 'b1', now: seed.now, locale: 'zh-CN', tasks });
       return Object.assign({}, r, { tasks });
     });
     const talkAcc = await run('talk.accounts', () => callWorldTask('talk.accounts', {
-      expect: 'result={conversations:[{ref,kind:direct或group,memberIds:[人物id],name}]}，只建与User有关的会话。',
+      expect: 'result={accounts:[{ref,personId,displayName}],threads:[{ref,members:[账号ref]}]}。为User与每位人物建账号；threads只建与User有关的单聊，关系合适时可加一个群聊。',
       userId: 'user', people: peopleBrief(),
       relationships: (seed.relations || []).map(r => r.a + ' 与 ' + r.b + '：' + r.kind),
       allowedGroups: [] }));
     await run('talk.history', async () => {
       const threads = [];
-      for (const t of (talkAcc.threads || []).slice(0, 8)){
+      const talkThreads = talkAcc.threads || (talkAcc.conversations || [])
+        .map(c => ({ ref: c.ref, members: (c.memberIds || []).map(pid => {
+          const acc = (talkAcc.accounts || []).find(a => a.personId === pid);
+          return acc ? acc.ref : pid; }) }));
+      if (!talkAcc.accounts) talkAcc.accounts = peopleBrief()
+        .map(p => ({ ref: p.id, personId: p.id, displayName: p.name }));
+      for (const t of talkThreads.slice(0, 8)){
         const memberPeople = (t.members || []).map(ref => {
           const acc = (talkAcc.accounts || []).find(a => a.ref === ref);
           return acc ? { id: ref, personId: acc.personId, name: acc.displayName,
@@ -2343,7 +2351,7 @@ async function worldPrepare(){
         }).filter(Boolean);
         if (!memberPeople.some(m => m.personId === 'user')) continue;
         const r = await callWorldTask('talk.history', {
-      expect: 'result={messages:[{fromId,text,at(ISO)}]}，每条不超过40字，最多8条；没有合理前史返回空数组。',
+      expect: 'result={messages:[{from:成员id,text,at(ISO)}]}，每条不超过40字，最多8条，按大纲写开局前的聊天；没有合理前史返回空数组。',
           threadId: t.ref, members: memberPeople, now: seed.now,
           outline: history.outline || '',
         facts: (history.events || [])
@@ -2362,31 +2370,46 @@ async function worldPrepare(){
           startsAt: e.startsAt, placeId: e.placeId || null,
           participants: e.knownBy || [], status: e.state || 'confirmed' })) }));
     await run('looks', () => callWorldTask('looks', {
-      expect: 'result={states:[{personId,placeRef,mood,activity}]}，每位主要角色一条。',
+      expect: 'result={states:[{personId,placeId(地点ref),mood,health,activity}]}，每位主要角色一条，必须与开场场景一致：在开场中与User同处的人，placeId就是User所在地点，activity写正在做的事。',
       now: seed.now, region: seed.region,
       places: Object.fromEntries(seed.places.map(p => [p.ref, p.name])),
-      cast: cast.map(c => ({ id: c.id, facts: [c.job || '', s.extra].filter(Boolean) })) }));
+      opening: (w.opening && w.opening.paragraphs || []).join('\n').slice(0, 1200),
+      userPlace: w.archive.userPlace,
+      cast: cast.map(c => ({ id: c.id, name: c.name,
+        facts: [c.job || '', c.personality || '', s.extra].filter(Boolean) })) }));
     await run('food.seed', () => callWorldTask('food.seed', {
-      expect: 'result={shops:[{ref,name,cuisine,items:[{name,priceMinor(整数分)}]}]}，3-5家店，每家3-6个餐品，价格符合当地币种。',
+      expect: 'result={shops:[{ref,name,cuisine,menu:[{name,priceMinor(整数分)}]}]}，3-5家店，每家3-6个餐品，价格符合当地币种。',
       region: seed.region, era: s.world, currency: seed.currency || 'CNY',
       now: seed.now,
       places: Object.fromEntries(seed.places.map(p => [p.ref, p.name])),
       meal: '日常', constraints: [] }));
     await run('reality.open', () => callWorldTask('reality.open', {
-      expect: 'result={place:地点名,paragraphs:[开场段落字符串]}，3-6段，第二人称或按style。',
+      expect: 'result={place:地点名,paragraphs:[开场段落字符串]}，3-6段。严格按角色卡性格写，禁止OOC；人物位置与状态必须与looksStates一致。',
       turn: 0, now: seed.now,
       place: { id: w.archive.userPlace,
         name: (seed.places.find(p => p.ref === w.archive.userPlace) || {}).name || '' },
       genre: [s.genre], style: s.style, pairing: s.pairing, userId: 'user',
       outline: history.outline || '',
-      present: ['user'],
+      user: { name: state.user.name, bio: state.user.bio || '',
+        personality: state.user.personality || '' },
+      cast: cast.map(c => ({ id: c.id, name: c.name, bio: c.bio || '',
+        personality: c.personality || '', job: c.job || '',
+        speech: c.speech || '' })),
+      looksStates: ((w.stages['looks'] || {}).result || {}).states || [],
+      present: ['user'].concat(cast.map(c => c.id)),
       visibleFacts: (history.events || [])
         .filter(e => e.visibility === 'public' || (e.knownBy || []).includes('user'))
         .map(e => ({ id: e.ref, text: e.text })),
       messageRefs: [], playerAction: null, gm: { persistent: [], once: [] } }));
     worldApply();
-    w.status = 'ready'; w.error = ''; save(); render();
-    toast('环境准备完成，可以开始游戏了');
+    if (ui.worldRepair){
+      ui.worldRepair = false;
+      w.status = 'active'; w.error = ''; save(); render();
+      toast('世界内容已补齐');
+    } else {
+      w.status = 'ready'; w.error = ''; save(); render();
+      toast('环境准备完成，可以开始游戏了');
+    }
   } catch(e){
     if (w.status === 'preparing'){
       w.status = 'failed';
@@ -2438,7 +2461,7 @@ function worldApply(){
   T.groups = []; T.snaps = []; T.meta = {}; T.transfers = [];
   for (const th of talkHist.threads || []){
     const msgs = (th.result.messages || []).map(m => {
-      const member = th.members.find(x => x.id === m.from);
+      const member = th.members.find(x => x.id === (m.from || m.fromId) || x.personId === (m.from || m.fromId));
       if (!member || !m.text) return null;
       return { id: C.uid('msg'), from: member.personId === 'user' ? 'me' : member.personId,
         text: String(m.text).slice(0, 200), at: Date.parse(m.at) || w.archive.nowMs,
@@ -2466,20 +2489,20 @@ function worldApply(){
   const points = Object.fromEntries(((looks.map || {}).points || [])
     .map(p => [p.placeId, p]));
   for (const st of looks.states || []){
-    const pt = points[st.placeId] || {};
+    const pt = points[st.placeId || st.placeRef] || {};
     state.charStates[st.personId] = {
-      place: (seed.places.find(p => p.ref === st.placeId) || {}).name || '',
-      mood: st.mood || '', body: st.health || '', activity: st.activity || '',
+      place: (seed.places.find(p => p.ref === (st.placeId || st.placeRef)) || {}).name || st.place || '',
+      mood: st.mood || '', body: st.health || st.body || '', activity: st.activity || '',
       x: pt.x != null ? Math.round(pt.x * 100) : undefined,
       y: pt.y != null ? Math.round(pt.y * 100) : undefined,
       updatedAt: now() };
   }
   state.hiddenShops = CAT.shops.map(x => x.id);
   state.customShops = (food.shops || []).map(shop => ({
-    id: C.uid('shop'), name: shop.name, cat: '全部', emoji: '🍽', rating: 4.6,
+    id: C.uid('shop'), name: shop.name, cat: shop.cuisine && CAT.foodCategories.includes(shop.cuisine) ? shop.cuisine : '全部', emoji: '🍽', rating: 4.6,
     eta: 35, fee: 0, image: '',
-    menu: (shop.menu || []).map(d => ({ id: C.uid('dish'), name: d.name,
-      price: Math.max(1, Math.round((d.priceMinor || 100) / 100)),
+    menu: (shop.menu || shop.items || []).map(d => ({ id: C.uid('dish'), name: d.name,
+      price: Math.max(1, Math.round(d.priceMinor ? d.priceMinor / 100 : (d.price || 10))),
       emoji: '🍽', opts: [], image: '' })) })).filter(x => x.menu.length);
   w.opening = opening;
   save();
@@ -2538,13 +2561,31 @@ const WORLD_ACTIONS = {
     worldState().status = 'draft'; save(); render();
   },
   'world-start': () => worldStart(),
+  'world-repair': () => {
+    const w = worldState();
+    closeSheet();
+    ['live.accounts', 'live.seed', 'talk.accounts', 'talk.history', 'looks', 'food.seed']
+      .forEach(k => delete w.stages[k]);
+    ui.worldRepair = true;
+    w.status = 'preparing'; save(); render();
+    worldPrepare();
+  },
   'world-setup-open': () => {
     const w = worldState();
-    if (w.status === 'active' || w.status === 'legacy'){
+    if (w.status === 'active'){
+      sheet('<h2>世界</h2>' +
+        '<p style="color:var(--muted);line-height:1.65">补齐内容会按故事大纲重新生成 Live 账号与帖子、Talk 前置聊天、Looks 状态和饭点商家，不动现实剧情与角色卡。</p>' +
+        '<button class="btn" data-act="world-repair">补齐世界内容</button>' +
+        '<button class="btn secondary" style="margin-top:10px" data-act="world-new">开启新世界</button>');
+    } else render();
+  },
+  'world-new': () => {
+    const w = worldState();
+    {
       confirmSheet('开启新世界',
         '将回到世界设定重新准备。联系人、API、照片、预设与世界书保留；新世界准备完成后，当前游戏内容（Live/Talk/日历/饭点/现实剧情）会被新世界替换。',
         '继续', () => { w.status = 'draft'; w.id = ''; w.stages = {}; save(); render(); });
-    } else render();
+    }
   },
   'gm-open': () => gmSheet(),
   'gm-toggle': id => {
@@ -2754,7 +2795,7 @@ PAGES.looks = {
       '<div class="pin-label">' + esc(c.name) + '</div></div></div>' +
       '<div class="looks-card">' +
         '<div class="kv"><span>地点</span><b>' + esc(known ? (st.place || '未知') : '未知') + '</b></div>' +
-        '<div class="kv"><span>更新时间</span><span>' + (st.updatedAt ? fmtDay(st.updatedAt) + ' ' + fmtTime(st.updatedAt) : '—') + '</span></div>' +
+        '<div class="kv"><span>更新时间</span><span>' + (st.updatedAt ? fmtDay(st.updatedAt) : '—') + '</span></div>' +
         '<div class="kv"><span>心情</span><span>' + esc(known ? (st.mood || '未知') : '未知') + '</span></div>' +
         '<div class="kv"><span>身体状况</span><span>' + esc(known ? (st.body || '未知') : '未知') + '</span></div>' +
         '<div class="kv"><span>当前活动</span><span>' + esc(known ? (st.activity || '未知') : '未知') + '</span></div>' +
@@ -3054,6 +3095,10 @@ PAGES.feed = {
         '<button class="' + (tab === 'rec' ? 'on' : '') + '" data-act="live-feed-tab" data-arg="rec">推荐</button>' +
         '<button class="' + (tab === 'follow' ? 'on' : '') + '" data-act="live-feed-tab" data-arg="follow">关注</button></div>';
     let body;
+    if (!posts.length && !ui.liveAutoTried && worldState().status === 'active'){
+      ui.liveAutoTried = true;
+      setTimeout(() => liveGenerate(), 300);
+    }
     if (!posts.length){
       body = '<div class="live-empty">' +
         (tab === 'follow'
