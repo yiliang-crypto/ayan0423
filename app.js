@@ -2128,8 +2128,6 @@ function worldSetupPage(){
     '<div class="field"><label>指定 NPC（可空，每行一位：姓名|与谁的关系|身份|已知秘密|是否认识我）</label>' +
     '<textarea id="ws-npcs" rows="3" placeholder="真纪|我的室友，认识遥|上班族||是">' +
     esc(s.namedNpcs) + '</textarea></div>' +
-    '<div class="card" style="margin:16px 0"><b>准备进度 ' + doneCount + '/' + WORLD_STAGES.length + '</b>' +
-    stageRows + '</div>' +
     (w.error ? '<p style="color:var(--danger);line-height:1.6">' + esc(w.error) + '</p>' : '') +
     (w.status === 'ready'
       ? '<button class="btn" data-act="world-start">开始游戏</button>' +
@@ -2141,6 +2139,45 @@ function worldSetupPage(){
     '<button class="btn secondary" data-act="world-goto-contacts">联系人</button></div>' +
     '</div>';
 }
+
+function worldProgressPage(){
+  const w = worldState();
+  const doneCount = WORLD_STAGES.filter(([k]) => (w.stages[k] || {}).status === 'done').length;
+  const rows = WORLD_STAGES.map(([key, label]) => {
+    const st = w.stages[key] || {};
+    const running = st.status === 'running' && ui.worldPreparing;
+    const mark = st.status === 'done' ? '✓' : running ? '…' : st.status === 'failed' ? '✕' : '○';
+    const text = st.status === 'done' ? '完成' : running ? '生成中'
+      : st.status === 'failed' ? (st.error || '失败')
+      : st.status === 'running' ? '已中断，可继续' : '待准备';
+    return '<div class="kv"><span>' + mark + ' ' + label + '</span>' +
+      '<span style="color:' + (st.status === 'failed' ? 'var(--danger)' : 'var(--muted)') +
+      ';text-align:right;max-width:55%">' + esc(text) + '</span></div>';
+  }).join('');
+  const pct = Math.round(doneCount / WORLD_STAGES.length * 100);
+  return navbar('现实') + '<div class="scroll" style="padding:20px 16px">' +
+    '<h2 style="margin:6px 0 6px">准备环境</h2>' +
+    '<p style="color:var(--muted);line-height:1.65;margin:0 0 16px">' +
+    (w.status === 'ready' ? '全部准备完成。点击开始游戏后，Live、Talk、日历、Looks、饭点会一起启用，故事时间从那一刻开始走。'
+      : w.status === 'failed' ? '有阶段失败了，修正后只重试失败的部分，已完成的不用重来。'
+      : ui.worldPreparing ? '正在按顺序生成各应用的内容，可以退出，回来会继续显示进度。'
+      : '准备被中断了（比如切出去或重开了 ayan），点继续准备会从未完成的阶段接着走。') + '</p>' +
+    '<div style="height:8px;border-radius:4px;background:#e5e5ea;overflow:hidden;margin-bottom:8px">' +
+    '<div style="height:100%;width:' + pct + '%;background:var(--accent);border-radius:4px;transition:width .4s"></div></div>' +
+    '<p style="color:var(--muted);margin:0 0 14px">准备进度 ' + doneCount + '/' + WORLD_STAGES.length + '</p>' +
+    '<div class="card">' + rows + '</div>' +
+    (w.error ? '<p style="color:var(--danger);line-height:1.6;margin-top:14px">' + esc(w.error) + '</p>' : '') +
+    '<div style="margin-top:18px">' +
+    (w.status === 'ready'
+      ? '<button class="btn" data-act="world-start">开始游戏</button>'
+      : ui.worldPreparing
+        ? '<button class="btn" disabled style="opacity:.55">准备中…</button>'
+        : '<button class="btn" data-act="world-prepare">' +
+          (doneCount ? '继续准备' : '准备环境') + '</button>') +
+    '<button class="btn secondary" style="margin-top:10px" data-act="world-edit-setup">返回修改设定</button>' +
+    '</div></div>';
+}
+
 function collectWorldSetup(){
   const w = worldState();
   const get = id => { const el = document.getElementById(id); return el ? el.value : null; };
@@ -2172,9 +2209,9 @@ async function worldPrepare(){
       (act ? ' data-act="' + act + '"' : ' data-act="sheet-close"') + '>' + label + ' ›</button>').join(''));
     return;
   }
-  if (w.status === 'preparing') return toast('正在准备中');
+  if (ui.worldPreparing) return toast('正在准备中');
   if (!w.id || w.status === 'ready'){ w.id = C.uid('world'); w.stages = {}; w.version++; }
-  w.status = 'preparing'; w.error = ''; save(); render();
+  w.status = 'preparing'; w.error = ''; ui.worldPreparing = true; save(); render();
   const cast = s.castIds.map(id => charById(id)).filter(Boolean);
   const named = parseNamedNpcs(s.namedNpcs);
   const peopleBrief = () => [{ id: 'user', name: state.user.name, bio: state.user.bio || '' }]
@@ -2205,7 +2242,12 @@ async function worldPrepare(){
       user: { id: 'user', name: state.user.name, bio: state.user.bio || '' },
       cast: cast.map(c => ({ id: c.id, name: c.name, bio: c.bio || c.job || '',
         personality: c.personality || '' })), lore: [] }));
-    if (!seed.now || !Array.isArray(seed.places)) throw new Error('世界档案缺少时间或地点');
+    if (!seed.now) throw new Error('世界档案缺少时间');
+    seed.places = (Array.isArray(seed.places) ? seed.places : [])
+      .map((p, i) => ({ ref: p.ref || p.id || ('p' + (i + 1)), name: p.name || '地点' + (i + 1) }));
+    if (!seed.places.length) seed.places = [{ ref: 'p1', name: seed.region || '开场地点' }];
+    seed.relations = Array.isArray(seed.relations) ? seed.relations : [];
+    seed.constraints = Array.isArray(seed.constraints) ? seed.constraints : [];
     const manualIds = new Set(named.map(n => n.id));
     let npcs = (seed.npcs || []).map(n => ({
       id: manualIds.has(n.ref) ? n.ref : C.uid('npc'),
@@ -2296,7 +2338,14 @@ async function worldPrepare(){
     worldApply();
     w.status = 'ready'; w.error = ''; save(); render();
     toast('环境准备完成，可以开始游戏了');
-  } catch(e){ /* stage error already recorded */ }
+  } catch(e){
+    if (w.status === 'preparing'){
+      w.status = 'failed';
+      w.error = '准备中断：' + e.message + '。点「继续准备」从未完成的阶段接着走。';
+    }
+    save(); render();
+  } finally { ui.worldPreparing = false; save();
+    const v = currentView(); if (v && v.app === 'reality') render(); }
 }
 
 function worldApply(){
@@ -2435,6 +2484,10 @@ const WORLD_ACTIONS = {
   'ws-pairing': p => { collectWorldSetup(); worldState().setup.pairing = p; save(); render(); },
   'ws-autonpc': v => { collectWorldSetup(); worldState().setup.autoNpc = v; save(); render(); },
   'world-prepare': () => worldPrepare(),
+  'world-edit-setup': () => {
+    if (ui.worldPreparing) return toast('正在准备中，等这一阶段结束或失败后再改');
+    worldState().status = 'draft'; save(); render();
+  },
   'world-start': () => worldStart(),
   'world-setup-open': () => {
     const w = worldState();
@@ -2474,7 +2527,8 @@ function currentSession(){
 }
 PAGES.reality = {
   home(){
-    if (worldGate()) return worldSetupPage();
+    if (worldGate()) return worldState().status === 'draft'
+      ? worldSetupPage() : worldProgressPage();
     const s = currentSession();
     const d = new Date(storyNowMs());
     const place = s ? s.place : '尚未选择地点';
