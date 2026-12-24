@@ -2852,22 +2852,36 @@ PAGES.looks = {
   }
 };
 function fictionalMap(){
+  const places = ((worldState().archive || {}).places || []).map(p => p.name).filter(Boolean);
+  const labels = places.length ? places : ['中央公园', '大学路', '弘大站', '咖啡街', '市场', '河边步道', '图书馆', '便利店'];
+  let minor = '', blocks = '';
+  for (let x = 40; x < 400; x += 40) minor += '<path d="M' + x + ' -10 V610"/>';
+  for (let y = 40; y < 600; y += 40) minor += '<path d="M-10 ' + y + ' H410"/>';
+  const tones = ['#dce8d2', '#e3ecda', '#d8e4cf', '#e8efe0'];
+  let bi = 0;
+  for (let x = 8; x < 380; x += 40)
+    for (let y = 8; y < 580; y += 40){
+      if ((x + y) % 120 === 8) continue;
+      blocks += '<rect x="' + x + '" y="' + y + '" width="24" height="24" rx="4" fill="' +
+        tones[bi++ % tones.length] + '"/>';
+    }
+  const spots = [[70, 90], [230, 70], [330, 150], [110, 230], [270, 210],
+    [60, 350], [190, 330], [320, 380], [120, 470], [280, 500]];
+  const texts = labels.slice(0, 10).map((name, i) => {
+    const [x, y] = spots[i % spots.length];
+    return '<text x="' + x + '" y="' + y + '">' + esc(String(name).slice(0, 8)) + '</text>' +
+      '<circle cx="' + (x + 4) + '" cy="' + (y + 10) + '" r="4" fill="#b9cfee"/>';
+  }).join('');
   return '<svg viewBox="0 0 400 600" preserveAspectRatio="xMidYMid slice" aria-label="虚构街区地图">' +
-    '<rect width="400" height="600" fill="#e9f0e3"/>' +
-    '<path d="M0 430 Q140 390 220 450 T400 420 L400 600 L0 600 Z" fill="#cfe3f2"/>' +
-    '<g stroke="#ffffff" stroke-width="16" stroke-linecap="round">' +
-    '<path d="M-10 120 H410"/><path d="M-10 260 H410"/><path d="M-10 380 H410"/>' +
-    '<path d="M80 -10 V610"/><path d="M200 -10 V610"/><path d="M320 -10 V610"/>' +
+    '<rect width="400" height="600" fill="#e9f0e3"/>' + blocks +
+    '<path d="M0 520 Q140 490 220 540 T400 515 L400 600 L0 600 Z" fill="#cfe3f2"/>' +
+    '<g stroke="#ffffff" stroke-width="7" stroke-linecap="round">' + minor + '</g>' +
+    '<g stroke="#ffffff" stroke-width="15" stroke-linecap="round">' +
+    '<path d="M-10 120 H410"/><path d="M-10 280 H410"/><path d="M-10 440 H410"/>' +
+    '<path d="M90 -10 V610"/><path d="M210 -10 V610"/><path d="M325 -10 V610"/>' +
     '<path d="M-10 60 Q200 160 410 90" fill="none"/></g>' +
-    '<g stroke="#f5d98b" stroke-width="5"><path d="M-10 190 H410"/><path d="M140 -10 V610"/></g>' +
-    '<g fill="#dce8d2"><rect x="95" y="135" width="90" height="110" rx="10"/>' +
-    '<rect x="215" y="275" width="90" height="90" rx="10"/><rect x="20" y="275" width="45" height="90" rx="10"/></g>' +
-    '<g font-size="13" fill="#7a8a72" font-family="sans-serif">' +
-    '<text x="105" y="195">中央公园</text><text x="228" y="325">大学路</text>' +
-    '<text x="168" y="112">弘大站</text><text x="288" y="252">咖啡街</text>' +
-    '<text x="30" y="372">市场</text><text x="250" y="500">河边步道</text>' +
-    '<text x="330" y="140">图书馆</text></g>' +
-    '<g fill="#b9cfee"><circle cx="200" cy="120" r="7"/><circle cx="320" cy="260" r="6"/></g></svg>';
+    '<g stroke="#f5d98b" stroke-width="5"><path d="M-10 200 H410"/><path d="M150 -10 V610"/></g>' +
+    '<g font-size="12" fill="#71806a" font-family="sans-serif">' + texts + '</g></svg>';
 }
 
 /* ================= Live 社交 App（原「动态」入口） =================
