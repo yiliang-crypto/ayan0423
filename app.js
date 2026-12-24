@@ -2016,7 +2016,12 @@ function storyNowMs(){
 function worldValidateEnvelope(raw, req){
   let obj = null;
   const m = String(raw || '').match(/\{[\s\S]*\}/);
-  if (m){ try { obj = JSON.parse(m[0]); } catch(e){} }
+  if (m){
+    try { obj = JSON.parse(m[0]); } catch(e){
+      try { obj = JSON.parse(m[0].replace(/,\s*([\x7d\]])/g, '$1')
+        .replace(/[\u201c\u201d]/g, '"')); } catch(e2){}
+    }
+  }
   if (!obj) return { error: 'bad-json' };
   if (obj.v !== 1 || obj.worldId !== req.worldId || obj.jobId !== req.jobId ||
       obj.task !== req.task) return { error: 'envelope-mismatch' };
@@ -2051,7 +2056,7 @@ async function callWorldTask(task, input){
   const w = worldState();
   const req = { v: 1, worldId: w.id, jobId: C.uid('job'), task, input };
   let lastError = '';
-  for (let attempt = 0; attempt < 2; attempt++){
+  for (let attempt = 0; attempt < 3; attempt++){
     const raw = await callAI('reality', null,
       JSON.stringify({ request: req }) +
       (attempt ? '\n上次输出不合格（' + lastError + '），请严格按协议重写。' : ''),
@@ -2266,6 +2271,7 @@ async function worldPrepare(){
   };
   try {
     const seed = await run('world.seed', () => callWorldTask('world.seed', {
+      expect: 'result={region,currency,now(ISO,可自由选),userPlace(地点ref),places:[{ref,name}],npcs:[{ref,name,role,knowsUser}],relations:[{a,b,text}],constraints:[string]}',
       genre: s.genre.split(/[,，、]/).map(x => x.trim()).filter(Boolean),
       world: s.world, castIds: s.castIds, style: s.style, pairing: s.pairing,
       extra: s.extra, autoNpc: s.autoNpc === 'yes',
@@ -2294,13 +2300,16 @@ async function worldPrepare(){
     w.npcs = npcs.map(n => ({ id: n.id, name: n.name, role: n.role, avatar: '', bio: n.role }));
     save();
     const history = await run('world.history', () => callWorldTask('world.history', {
+      expect: 'result={outline:故事大纲300-600字,events:[{ref,text,at(ISO或null),visibility:public或private,knownBy:[人物id]}]}。只需大纲，不要写正文、帖子或聊天；后续步骤会按大纲生成。events 最多6条。',
       now: seed.now, region: seed.region, people: peopleBrief().map(p => p.id),
       places: Object.fromEntries(seed.places.map(p => [p.ref, p.name])),
       facts: (seed.constraints || []).concat([s.extra].filter(Boolean)),
       forbidden: ['擅自确认重大感情关系、债务或交易'] }));
     const liveAcc = await run('live.accounts', () => callWorldTask('live.accounts', {
+      expect: 'result={accounts:[{ref,name,handle,bio,kind:person或public,owner(人物id或null)}]}，每位人物一个主号，另加3-5个当地公共号。',
       region: seed.region, era: s.world, genre: [s.genre],
       people: peopleBrief().map(p => ({ id: p.id, name: p.name, note: p.bio })),
+      outline: history.outline || '',
       publicTopics: (history.events || []).filter(e => e.visibility === 'public')
         .map(e => e.text) }));
     await run('live.seed', async () => {
@@ -2309,6 +2318,7 @@ async function worldPrepare(){
         taskId: 'post' + (i + 1), kind: 'post', authorId: a.ref,
         voice: a.bio || a.name, targetId: null,
         publishAt: new Date(w.archive.nowMs - (i + 2) * 5 * 3600000).toISOString(),
+        outline: history.outline || '',
         facts: (history.events || [])
           .filter(e => e.visibility === 'public' || (e.knownBy || []).includes(a.owner))
           .map(e => ({ id: e.ref, text: e.text })),
@@ -2319,6 +2329,7 @@ async function worldPrepare(){
       return Object.assign({}, r, { tasks });
     });
     const talkAcc = await run('talk.accounts', () => callWorldTask('talk.accounts', {
+      expect: 'result={conversations:[{ref,kind:direct或group,memberIds:[人物id],name}]}，只建与User有关的会话。',
       userId: 'user', people: peopleBrief(),
       relationships: (seed.relations || []).map(r => r.a + ' 与 ' + r.b + '：' + r.kind),
       allowedGroups: [] }));
@@ -2332,8 +2343,10 @@ async function worldPrepare(){
         }).filter(Boolean);
         if (!memberPeople.some(m => m.personId === 'user')) continue;
         const r = await callWorldTask('talk.history', {
+      expect: 'result={messages:[{fromId,text,at(ISO)}]}，每条不超过40字，最多8条；没有合理前史返回空数组。',
           threadId: t.ref, members: memberPeople, now: seed.now,
-          facts: (history.events || [])
+          outline: history.outline || '',
+        facts: (history.events || [])
             .filter(e => e.visibility === 'public' ||
               memberPeople.every(m => (e.knownBy || []).includes(m.personId)))
             .map(e => ({ id: e.ref, text: e.text })),
@@ -2349,19 +2362,23 @@ async function worldPrepare(){
           startsAt: e.startsAt, placeId: e.placeId || null,
           participants: e.knownBy || [], status: e.state || 'confirmed' })) }));
     await run('looks', () => callWorldTask('looks', {
+      expect: 'result={states:[{personId,placeRef,mood,activity}]}，每位主要角色一条。',
       now: seed.now, region: seed.region,
       places: Object.fromEntries(seed.places.map(p => [p.ref, p.name])),
       cast: cast.map(c => ({ id: c.id, facts: [c.job || '', s.extra].filter(Boolean) })) }));
     await run('food.seed', () => callWorldTask('food.seed', {
+      expect: 'result={shops:[{ref,name,cuisine,items:[{name,priceMinor(整数分)}]}]}，3-5家店，每家3-6个餐品，价格符合当地币种。',
       region: seed.region, era: s.world, currency: seed.currency || 'CNY',
       now: seed.now,
       places: Object.fromEntries(seed.places.map(p => [p.ref, p.name])),
       meal: '日常', constraints: [] }));
     await run('reality.open', () => callWorldTask('reality.open', {
+      expect: 'result={place:地点名,paragraphs:[开场段落字符串]}，3-6段，第二人称或按style。',
       turn: 0, now: seed.now,
       place: { id: w.archive.userPlace,
         name: (seed.places.find(p => p.ref === w.archive.userPlace) || {}).name || '' },
       genre: [s.genre], style: s.style, pairing: s.pairing, userId: 'user',
+      outline: history.outline || '',
       present: ['user'],
       visibleFacts: (history.events || [])
         .filter(e => e.visibility === 'public' || (e.knownBy || []).includes('user'))
