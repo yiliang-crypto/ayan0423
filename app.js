@@ -2714,6 +2714,113 @@ PAGES.reality = {
     '<button class="round send" data-act="reality-send">↑</button></div>';
   }
 };
+
+/* ---------- 跨 App 互通：现实 ⇄ Talk/Live/Looks/订单/日历 ---------- */
+function crossAppContext(charIds){
+  const lines = [];
+  const T = talkState();
+  for (const tr of (T.transfers || []).slice(-6)){
+    if (tr.from === 'me' && charIds.includes(tr.to))
+      lines.push('User 在 Talk 给' + personName(tr.to) + '转了 ¥' + (tr.amountCents/100) + (tr.note ? '（备注：' + tr.note + '）' : '') + '，状态：' + ({pending:'待领取',claimed:'已领取',returned:'已退回',expired:'已过期'}[tr.status] || tr.status));
+    if (tr.to === 'me' && charIds.includes(tr.from))
+      lines.push(personName(tr.from) + '在 Talk 给 User 转了 ¥' + (tr.amountCents/100) + (tr.note ? '（备注：' + tr.note + '）' : ''));
+  }
+  try {
+    const L = liveState(), me = liveMe();
+    const charAcc = {}; L.accounts.forEach(a => { if (charIds.includes(a.personId) && !a.alt) charAcc[a.id] = a; });
+    for (const post of L.posts.slice(-30)){
+      if (post.deleted) continue;
+      if (post.authorId === me.id && !post.replyTo)
+        lines.push('User 在 Live 发了帖子：「' + post.text.slice(0, 80) + '」');
+      if (post.authorId === me.id && post.replyTo){
+        const parent = livePost(post.replyTo);
+        if (parent && charAcc[parent.authorId])
+          lines.push('User 在 Live 评论了' + personName(charAcc[parent.authorId].personId) + '的帖子：「' + post.text.slice(0, 80) + '」');
+      }
+      if (charAcc[post.authorId] && ((L.likes[me.id] || []).includes(post.id)))
+        lines.push('User 在 Live 点赞了' + personName(charAcc[post.authorId].personId) + '的帖子：「' + post.text.slice(0, 60) + '」');
+    }
+  } catch(e){}
+  for (const o of (state.orders || []).slice(-4)){
+    const who = o.recipient && o.recipient !== 'self' ? personName(o.recipient) : '自己';
+    lines.push('User 在' + (o.kind === 'food' ? '饭点' : 'MALL') + '下单给' + who + '：' +
+      (o.items || []).map(i => i.name + '×' + i.qty).join('、') + '（' + o.shopName + '）');
+  }
+  for (const sn of (T.snaps || []).slice(-4))
+    if (sn.charId === 'user' && sn.text) lines.push('User 发了快拍：「' + sn.text.slice(0, 60) + '」');
+  for (const cid of charIds){
+    const st = state.charStates[cid];
+    if (st && (st.mood || st.activity))
+      lines.push(personName(cid) + '当前状态（Looks）：' + [st.place, st.mood, st.activity].filter(Boolean).join(' · '));
+  }
+  return [...new Set(lines)].slice(-12);
+}
+function pendingEffects(){ if (!Array.isArray(state.pendingEffects)) state.pendingEffects = []; return state.pendingEffects; }
+function processPendingEffects(){
+  const list = pendingEffects(); if (!list.length) return;
+  const due = list.filter(e => e.dueAt <= now());
+  if (!due.length) return;
+  state.pendingEffects = list.filter(e => e.dueAt > now());
+  for (const e of due){
+    if (e.type === 'talk' && e.charId && e.text){
+      (state.chats[e.charId] = state.chats[e.charId] || []).push(
+        { id: C.uid('msg'), from: e.charId, text: e.text.slice(0, 40), at: now(), status: 'sent' });
+      state.unread[e.charId] = (state.unread[e.charId] || 0) + 1;
+      toast(personName(e.charId) + ' 在 Talk 发来一条消息');
+    }
+    if (e.type === 'live' && e.charId && e.text){
+      try {
+        const L = liveState();
+        const acc = L.accounts.find(a => a.personId === e.charId && !a.alt);
+        if (acc){
+          const post = { id: C.uid('post'), authorId: acc.id, text: e.text.slice(0, 200),
+            images: [], tags: [], mentions: [], at: now(), replyTo: null, quoteOf: null,
+            baseLikes: Math.floor(Math.random() * 30), baseReposts: 0, deleted: false };
+          L.posts.push(post);
+          const me = liveMe();
+          if ((L.follows[me.id] || []).includes(acc.id)) liveNotify(me.id, 'followPost', acc.id, post.id, post.text);
+          toast(personName(e.charId) + ' 在 Live 发了帖子');
+        }
+      } catch(err){}
+    }
+  }
+  save();
+  const v = currentView();
+  if (v && ['feed','chat','looks'].includes(v.app)) render(true);
+}
+/* 现实一轮结束后：角色分开后才可能发 Talk/Live，并更新 Looks 心情活动。
+   延时投递，避免「在一起互相玩手机」；每角色 30 分钟冷却，概率触发。 */
+async function realityAftermath(session, visible){
+  const cid = (session.charIds || [])[0]; if (!cid) return;
+  const cfg = apiConfig('chat'); if (!cfg.base || !cfg.model) return;
+  state.aftermathAt = state.aftermathAt || {};
+  if (now() - (state.aftermathAt[cid] || 0) < 30 * 60000) return;
+  if (Math.random() > 0.65) return;
+  state.aftermathAt[cid] = now();
+  const c = charById(cid);
+  const prompt = '刚发生的一段现实场景（地点：' + session.place + '）：\n' + visible.slice(0, 1200) +
+    '\n\n角色卡：\n' + charCardText(c) +
+    '\n\n请以该角色身份，决定场景之后分开时 TA 会做的事。只输出一个 JSON 对象，不要 Markdown：' +
+    '{"mood":"此刻心情，短","activity":"接下来在做什么，短","talk":"分开后可能在 Talk 给 User 发的一句私信，≤40字即时消息口吻，无旁白；不想发填 null",' +
+    '"live":"可能在 Live 发的一条公开帖子，≤120字，不得泄露私密约会/私聊细节，可含蓄呼应今天的事；不想发填 null"}' +
+    '\n严格按角色性格，禁止 OOC 和鸡汤抒情腔。talk 与 live 至少一个为 null 也可以，两个都 null 表示 TA 什么都不发。';
+  try {
+    const raw = await callAI('chat', cid, prompt, '你只输出协议 JSON，不输出解释。');
+    const m = raw.match(/\{[\s\S]*\}/); if (!m) return;
+    const r = JSON.parse(m[0]);
+    state.charStates[cid] = Object.assign({}, state.charStates[cid], {
+      mood: String(r.mood || '').slice(0, 30) || (state.charStates[cid] || {}).mood || '',
+      activity: String(r.activity || '').slice(0, 60) || '与你见面中', updatedAt: now() });
+    const delay = (2 + Math.floor(Math.random() * 4)) * 60000;
+    if (r.talk && String(r.talk).trim())
+      pendingEffects().push({ id: C.uid('fx'), type: 'talk', charId: cid,
+        text: String(r.talk).trim().slice(0, 40), dueAt: now() + delay });
+    if (r.live && String(r.live).trim())
+      pendingEffects().push({ id: C.uid('fx'), type: 'live', charId: cid,
+        text: String(r.live).trim().slice(0, 200), dueAt: now() + delay + 60000 });
+    save();
+  } catch(e){ /* 后续影响生成失败不打扰剧情 */ }
+}
 async function sendReality(){
   const s = currentSession(); if (!s) return;
   const input = $('#reality-input');
@@ -2729,6 +2836,11 @@ async function sendReality(){
     (s.charIds.length ? s.charIds.map(id => charCardText(charById(id))).join('\n---\n') : '无（用户独处）') +
     '。此前场景记录：\n' + s.entries.slice(-14).map(e =>
       (e.kind === 'me' ? (state.user.name || 'User') + '：' : e.kind === 'ai' ? '' : '[场景] ') + e.text).join('\n');
+  const cross = crossAppContext(s.charIds);
+  const crossText = cross.length
+    ? '\n【手机上最近发生的事，在场角色知情范围内】\n' + cross.join('\n') +
+      '\n若与本轮场景相关，可自然简略提及（如转账、Live 互动、订单、快拍），不要逐条汇报，不要硬凑；私密事项只让知情角色提及。'
+    : '';
   const gmSnap = gmSnapshot(worldState().gm);
   const gmText = (gmSnap.persistent.length || gmSnap.once.length)
     ? '\n【GM 幕后指令，不可写入正文或让人物知晓】' +
@@ -2737,7 +2849,7 @@ async function sendReality(){
     : '';
   try {
     const raw = await callAI('reality', s.charIds[0] || null, text,
-      sceneCtx + gmText + '\n以主持人身份续写：描写环境、在场角色的动作与对白及后果，停在需要用户下一步选择的地方。' +
+      sceneCtx + crossText + gmText + '\n以主持人身份续写：描写环境、在场角色的动作与对白及后果，停在需要用户下一步选择的地方。' +
       '不得代替用户决定、说话，不得擅自跳到未来。篇幅适中。');
     const { visible, events } = C.splitMachineEvents(raw);
     s.entries.push({ id: C.uid('re'), kind:'ai', text: visible, at: now() });
@@ -2750,6 +2862,7 @@ async function sendReality(){
         { place: s.place, activity:'与你见面中', updatedAt: now() });
     }
     if (!s.charIds.length) applyWorldEvents(null, visible, events, entry.id);
+    realityAftermath(s, visible);
   } catch(e){
     toast(e.message + '（你的输入已保留在场景中，可再次发送续写）');
   }
@@ -5731,6 +5844,7 @@ document.addEventListener('pointerup', e => {
   render();
 });
 setInterval(() => {
+  processPendingEffects();
   const v = currentView();
   if (v && v.app === 'food' && (v.page === 'status' || v.page === 'orders' || v.page === 'home') &&
       !($('#sheet-root') && $('#sheet-root').innerHTML)) render(true);
@@ -5860,6 +5974,7 @@ document.addEventListener('visibilitychange', () => {
 (async function init(){
   await loadState();
   C.advanceOrders(state, now());
+  processPendingEffects();
   renderDesktop();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
     navigator.serviceWorker.register('sw.js').catch(() => {});
