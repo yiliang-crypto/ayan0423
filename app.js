@@ -312,6 +312,9 @@ function clearFormDrafts(prefix){
 }
 document.addEventListener('input', e => {
   if (e.target.matches && e.target.matches('input,textarea,select')) captureFormDraft(e.target);
+  if (e.target.classList && e.target.classList.contains('ws-cast')){
+    collectWorldSetup(); render();
+  }
 });
 document.addEventListener('change', e => {
   if (e.target.matches && e.target.matches('input,textarea,select')) captureFormDraft(e.target);
@@ -2147,114 +2150,230 @@ function parseNamedNpcs(text){
         knowsUser: /是|认识|yes/i.test(knows || '') };
     }).filter(n => n.name);
 }
+
+/* 砖红细线图标（书架/新建书本） */
+function bkIcon(name){
+  const paths = {
+    globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/>',
+    user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1.2-3.6 4.2-5.4 8-5.4s6.8 1.8 8 5.4"/>',
+    bookmark:'<path d="M6 3h12v18l-6-4.2L6 21z"/>',
+    tag:'<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.6"/>',
+    spark:'<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+    book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+    key:'<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L21 2M16 7l3 3M13.5 9.5l2.5 2.5"/>',
+    image:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 16l-5-5-9 9"/>',
+    trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+    pin:'<path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.6"/>',
+    edit:'<path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/>',
+    check:'<path d="M4 12.5l5 5L20 6.5"/>',
+    save:'<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 19h16"/>',
+    list:'<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+    info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    exit:'<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3"/>',
+    terminal:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12.5 15H17"/>',
+    search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>'
+  };
+  return '<svg class="bk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    (paths[name] || paths.book) + '</svg>';
+}
+function namedNpcList(){
+  return parseNamedNpcs(worldState().setup.namedNpcs);
+}
+function serializeNamedNpcs(list){
+  return list.map(n => [n.name || '', n.relation || '', n.role || '',
+    n.secret || '', n.knowsUser ? '是' : '否'].join('|')).join('\n');
+}
+function setupHeader(step){
+  return '<header class="bk-head">' +
+    '<button class="bk-back" data-act="' + (step === 2 ? 'ws-step-back' : 'book-exit') +
+    '" aria-label="返回">‹</button>' +
+    '<div class="bk-head-title">新建书本</div>' +
+    '<div class="bk-step">' + step + ' / 2</div></header>' +
+    '<div class="bk-progress"><i style="width:' + (step === 1 ? 50 : 100) + '%"></i></div>';
+}
 function worldSetupPage(){
-  const w = worldState();
-  const s = w.setup;
-  const stageRows = WORLD_STAGES.map(([key, label]) => {
-    const st = w.stages[key] || {};
-    const mark = st.status === 'done' ? '✓' : st.status === 'running' ? '…'
-      : st.status === 'failed' ? '✕' : '○';
-    return '<div class="kv"><span>' + mark + ' ' + label + '</span>' +
-      '<span style="color:' + (st.status === 'failed' ? 'var(--danger)' : 'var(--muted)') + '">' +
-      esc(st.status === 'failed' ? (st.error || '失败') : st.status === 'done' ? '完成'
-        : st.status === 'running' ? '生成中' : '待准备') + '</span></div>';
-  }).join('');
-  const doneCount = WORLD_STAGES.filter(([k]) => (w.stages[k] || {}).status === 'done').length;
-  return navbar('现实') + '<div class="scroll" style="padding:16px">' +
-    '<h2 style="margin:4px 0 6px">世界设定</h2>' +
-    '<p style="color:var(--muted);line-height:1.65;margin:0 0 14px">先填写设定，再准备环境。' +
-    '草稿会自动保留，切去配置 API 或添加角色回来不会丢。全部准备完成并点「开始游戏」后，' +
-    'Live、Talk、日历、Looks、饭点才会一起启用。</p>' +
-    '<div class="book-info-head">' + coverHtml(activeBook(), 'medium') +
-    '<div style="flex:1">' + field('ws-book-title', '书名', activeBook().title) +
-    '<button class="btn secondary" data-act="book-rename" data-arg="' + activeBook().id + '">换封面</button></div></div>' +
-    field('ws-genre', '题材 genre（必填，如：都市日常、悬疑）', s.genre) +
-    field('ws-world', '世界观 world（必填：时代、城市、特殊规则）', s.world) +
-    '<div class="field"><label>主 Char（必填，可多选；与你会发生一系列纠葛）</label>' +
-    (state.chars.length ? state.chars.map(c =>
-      '<label class="kv" style="cursor:pointer"><span>' + esc(c.name) + '</span>' +
+  const w = worldState(); const s = w.setup;
+  const book = activeBook();
+  const step = ui.setupStep === 2 ? 2 : 1;
+  if (step === 1){
+    const castChips = state.chars.map(c =>
+      '<label class="cast-chip' + (s.castIds.includes(c.id) ? ' on' : '') + '">' +
       '<input type="checkbox" class="ws-cast" value="' + c.id + '"' +
-      (s.castIds.includes(c.id) ? ' checked' : '') + '></label>').join('')
-      : '<p style="color:var(--muted)">还没有角色。<button data-act="world-goto-contacts" ' +
-        'style="color:var(--accent)">去联系人添加</button></p>') + '</div>' +
-    field('ws-style', '风格 style（必填，如：第二人称，克制，生活流）', s.style) +
-    '<div class="field"><label>性向 pairing（必填）</label><div class="chips">' +
-    ['GL', 'BL', 'BG', 'GB'].map(p =>
-      '<button class="chip' + (s.pairing === p ? ' on' : '') +
-      '" data-act="ws-pairing" data-arg="' + p + '">' + p + '</button>').join('') + '</div></div>' +
-    '<div class="field"><label>自由补充（可空：日期、开场处境、关系、禁区）</label>' +
-    '<textarea id="ws-extra" rows="3">' + esc(s.extra) + '</textarea></div>' +
-    '<div class="field"><label>是否自动生成 NPC（必填）</label><div class="chips">' +
-    [['yes', '是，补少量有关联的 NPC'], ['no', '否，只用我指定的']].map(([v, label]) =>
-      '<button class="chip' + (s.autoNpc === v ? ' on' : '') +
-      '" data-act="ws-autonpc" data-arg="' + v + '">' + label + '</button>').join('') + '</div></div>' +
-    '<div class="field"><label>重要配角 / 指定 NPC（手动填写，可空；每行一位：姓名|与谁的关系|身份|已知秘密|是否认识我。NPC 不强行与你纠葛，是否认识你以填写为准）</label>' +
-    '<textarea id="ws-npcs" rows="3" placeholder="真纪|我的室友，认识遥|上班族||是">' +
-    esc(s.namedNpcs) + '</textarea></div>' +
-    (w.error ? '<p style="color:var(--danger);line-height:1.6">' + esc(w.error) + '</p>' : '') +
+      (s.castIds.includes(c.id) ? ' checked' : '') + '>' +
+      avatarHtml(c, 'sm') + '<span>' + esc(c.name) + '</span><i>×</i></label>').join('');
+    const styleWords = ['克制', '细腻', '慢热', '生活流', '第二人称', '强剧情'];
+    return setupHeader(1) + '<div class="scroll bk-scroll">' +
+      '<div class="bk-cover-row">' + coverHtml(book, 'setup') +
+      '<div class="bk-title-box"><label for="ws-book-title">给这本书起个名字</label>' +
+      '<input id="ws-book-title" type="text" value="' + esc(book.title === '未命名' ? '' : book.title) +
+      '" placeholder="《未命名》">' +
+      '<p>可随时修改，封面将同步生成。</p>' +
+      '<button class="bk-ghost-btn" data-act="ws-cover">' + bkIcon('image') + '更换封面</button></div></div>' +
+      '<section class="bk-card">' +
+      '<div class="bk-card-title">主 Char <span>（可多选，与你会发生一系列纠葛）</span></div>' +
+      '<div class="cast-chips">' + castChips +
+      '<button class="cast-add" data-act="world-goto-contacts"><span>＋</span><small>添加</small></button></div>' +
+      (state.chars.length ? '' : '<p class="bk-hint">还没有角色，点添加去联系人新建。</p>') +
+      '<button class="bk-row" data-act="world-goto-contacts">' + bkIcon('user') +
+      '<span class="grow">User 卡</span><span class="bk-row-val">' +
+      esc(state.user.name || '我的名片') + ' ›</span></button>' +
+      '<div class="bk-row bk-row-input">' + bkIcon('bookmark') +
+      '<span class="bk-row-label">题材</span>' +
+      '<input id="ws-genre" type="text" value="' + esc(s.genre) + '" placeholder="如：现代日常"></div>' +
+      '<div class="bk-sub-title">风格</div>' +
+      '<input id="ws-style" class="bk-input" type="text" value="' + esc(s.style) +
+      '" placeholder="如：第二人称，克制，生活流">' +
+      '<div class="bk-chips">' + styleWords.map(word =>
+        '<button class="bk-chip' + ((s.style || '').includes(word) ? ' on' : '') +
+        '" data-act="ws-style-chip" data-arg="' + word + '">' + word + '</button>').join('') + '</div>' +
+      '<div class="bk-sub-title">性向</div><div class="bk-chips">' +
+      ['GL', 'BL', 'BG', 'GB'].map(p =>
+        '<button class="bk-chip wide' + (s.pairing === p ? ' on' : '') +
+        '" data-act="ws-pairing" data-arg="' + p + '">' + p + '</button>').join('') + '</div>' +
+      '</section>' +
+      (w.error ? '<p class="bk-error">' + esc(w.error) + '</p>' : '') +
+      '<button class="bk-primary" data-act="ws-step-next">下一步 →</button>' +
+      '<p class="bk-foot-note">草稿自动保存，可先填设定再配 API</p></div>';
+  }
+  const npcs = namedNpcList();
+  if (ui.npcOpen == null) ui.npcOpen = npcs.length ? 0 : -1;
+  const npcCards = npcs.map((n, i) => {
+    if (i !== ui.npcOpen)
+      return '<button class="npc-fold" data-act="ws-npc-toggle" data-arg="' + i + '">' +
+        '<span class="npc-avatar">' + esc((n.name || '?').slice(0, 1)) + '</span>' +
+        '<span class="grow">' + esc(n.name || '未命名 NPC') +
+        (n.relation ? ' · ' + esc(n.relation) : '') + '</span><span class="chev">⌄</span></button>';
+    return '<div class="npc-card"><div class="npc-card-head">' +
+      '<span class="npc-avatar red">' + esc((n.name || '?').slice(0, 1)) + '</span>' +
+      '<b>' + esc(n.name || '新 NPC') + '</b><span class="npc-tag">指定 NPC</span>' +
+      '<button class="npc-del" data-act="ws-npc-del" data-arg="' + i + '" aria-label="删除">' +
+      bkIcon('trash') + '</button></div>' +
+      '<div class="npc-row"><span>姓名</span><input id="ws-npc-' + i + '-name" type="text" value="' + esc(n.name) + '"></div>' +
+      '<div class="npc-row"><span>与主 Char 的关系</span><input id="ws-npc-' + i + '-relation" type="text" value="' + esc(n.relation) + '"></div>' +
+      '<div class="npc-row"><span>身份</span><input id="ws-npc-' + i + '-role" type="text" value="' + esc(n.role) + '"></div>' +
+      '<div class="npc-extra"><label>补充设定</label>' +
+      '<textarea id="ws-npc-' + i + '-secret" rows="2" maxlength="200" placeholder="已知秘密、与 User 的关系等">' +
+      esc(n.secret) + '</textarea><small>' + (n.secret || '').length + ' / 200</small></div>' +
+      '<div class="npc-row"><span>认识 User</span>' +
+      '<span class="switch red"><input type="checkbox" id="ws-npc-' + i + '-knows"' +
+      (n.knowsUser ? ' checked' : '') + '><span class="track"></span></span></div></div>';
+  }).join('');
+  const apiOk = (() => { const c = apiConfig('world'); return !!(c.base && c.model); })();
+  const wbCount = bookWorldbooks(state).length;
+  return setupHeader(2) + '<div class="scroll bk-scroll">' +
+    '<section class="bk-card"><div class="bk-card-title">' + bkIcon('globe') + '世界观</div>' +
+    '<textarea id="ws-world" class="bk-textarea" rows="3" maxlength="500" ' +
+    'placeholder="时代、城市、社会背景、特殊规则">' + esc(s.world) + '</textarea>' +
+    '<div class="bk-count">' + (s.world || '').length + ' / 500</div>' +
+    '<div class="bk-sub-title">自由补充（可空）</div>' +
+    '<textarea id="ws-extra" class="bk-textarea" rows="2" placeholder="日期、开场处境、关系、禁区">' +
+    esc(s.extra) + '</textarea></section>' +
+    '<section class="bk-card"><div class="bk-card-title">' + bkIcon('user') +
+    '指定 NPC <span>（由你填写）</span></div>' +
+    '<p class="bk-hint">重要配角在这里手动填写，普通 NPC 由 AI 自由生成；NPC 不强行与你纠葛，是否认识你以填写为准。</p>' +
+    npcCards +
+    '<button class="npc-add" data-act="ws-npc-add">＋ 添加一位指定 NPC</button></section>' +
+    '<section class="bk-card bk-card-rows">' +
+    '<div class="bk-row">' + bkIcon('spark') +
+    '<span class="grow"><b>自动生成 NPC</b><small>根据世界观补充少量普通 NPC</small></span>' +
+    '<span class="switch red"><input type="checkbox" id="ws-autonpc-toggle"' +
+    (s.autoNpc === 'yes' ? ' checked' : '') + '><span class="track"></span></span></div>' +
+    '<button class="bk-row" data-act="book-config">' + bkIcon('book') +
+    '<span class="grow"><b>预设与世界书</b><small>已选 1 套预设、' + wbCount + ' 本世界书</small></span>' +
+    '<span class="chev">›</span></button>' +
+    '<button class="bk-row" data-act="world-goto-api">' + bkIcon('key') +
+    '<span class="grow"><b>API 配置</b><small class="' + (apiOk ? 'bk-ok' : '') + '">' +
+    (apiOk ? '● 已配置' : '尚未配置') + '</small></span><span class="chev">›</span></button>' +
+    '</section>' +
+    (w.error ? '<p class="bk-error">' + esc(w.error) + '</p>' : '') +
     (w.status === 'ready'
-      ? '<button class="btn" data-act="world-start">开始游戏</button>' +
-        '<button class="btn secondary" style="margin-top:10px" data-act="world-prepare">重新准备</button>'
-      : '<button class="btn" data-act="world-prepare">' +
-        (w.status === 'preparing' ? '准备中…（可退出，回来继续）' : '准备环境') + '</button>') +
-    '<div style="display:flex;gap:10px;margin-top:12px">' +
-    '<button class="btn secondary" data-act="world-goto-api">设置 → API</button>' +
-    '<button class="btn secondary" data-act="world-goto-contacts">联系人</button></div>' +
-    '<button class="btn secondary" style="margin-top:12px" data-act="book-exit">回到书架</button>' +
-    '</div>';
+      ? '<button class="bk-primary" data-act="world-start">开始阅读 →</button>' +
+        '<button class="bk-ghost-btn block" data-act="world-prepare">重新准备</button>'
+      : '<button class="bk-primary" data-act="world-prepare">准备环境 →</button>') +
+    '<p class="bk-foot-note">草稿自动保存，可先填设定再配 API</p></div>';
 }
 
+
 function worldProgressPage(){
-  const w = worldState();
+  const w = worldState(); const book = activeBook();
   const doneCount = WORLD_STAGES.filter(([k]) => (w.stages[k] || {}).status === 'done').length;
   const rows = WORLD_STAGES.map(([key, label]) => {
     const st = w.stages[key] || {};
     const running = st.status === 'running' && ui.worldPreparing;
-    const mark = st.status === 'done' ? '✓' : running ? '…' : st.status === 'failed' ? '✕' : '○';
+    const mark = st.status === 'done' ? '<span class="stage-ok">✓</span>'
+      : running ? '<span class="stage-spin">◌</span>'
+      : st.status === 'failed' ? '<span class="stage-fail">✕</span>'
+      : '<span class="stage-wait">○</span>';
     const text = st.status === 'done' ? '完成' : running ? '生成中'
       : st.status === 'failed' ? (st.error || '失败')
       : st.status === 'running' ? '已中断，可继续' : '待准备';
-    return '<div class="kv"><span>' + mark + ' ' + label + '</span>' +
-      '<span style="color:' + (st.status === 'failed' ? 'var(--danger)' : 'var(--muted)') +
-      ';text-align:right;max-width:55%">' + esc(text) + '</span></div>';
+    return '<div class="stage-row' + (running ? ' running' : '') + '">' + mark +
+      '<span class="grow">' + label + '</span><span class="stage-state">' + esc(text) + '</span></div>';
   }).join('');
   const pct = Math.round(doneCount / WORLD_STAGES.length * 100);
-  return navbar('现实') + '<div class="scroll" style="padding:20px 16px">' +
-    '<h2 style="margin:6px 0 6px">准备环境</h2>' +
-    '<p style="color:var(--muted);line-height:1.65;margin:0 0 16px">' +
-    (w.status === 'ready' ? '全部准备完成。点击开始游戏后，Live、Talk、日历、Looks、饭点会一起启用，故事时间从那一刻开始走。'
-      : w.status === 'failed' ? '有阶段失败了，修正后只重试失败的部分，已完成的不用重来。'
-      : ui.worldPreparing ? '正在按顺序生成各应用的内容，可以退出，回来会继续显示进度。'
-      : '准备被中断了（比如切出去或重开了 ayan），点继续准备会从未完成的阶段接着走。') + '</p>' +
-    '<div style="height:8px;border-radius:4px;background:#e5e5ea;overflow:hidden;margin-bottom:8px">' +
-    '<div style="height:100%;width:' + pct + '%;background:var(--accent);border-radius:4px;transition:width .4s"></div></div>' +
-    '<p style="color:var(--muted);margin:0 0 14px">准备进度 ' + doneCount + '/' + WORLD_STAGES.length + '</p>' +
-    '<div class="card">' + rows + '</div>' +
-    (w.error ? '<p style="color:var(--danger);line-height:1.6;margin-top:14px">' + esc(w.error) + '</p>' : '') +
-    '<div style="margin-top:18px">' +
-    (w.status === 'ready'
-      ? '<button class="btn" data-act="world-start">开始游戏</button>'
+  const ready = w.status === 'ready';
+  const outline = (((w.stages || {})['world.history'] || {}).result || {}).outline || '';
+  const setup = w.setup || {};
+  return '<header class="bk-head"><button class="bk-back" data-act="book-exit" aria-label="返回书架">‹</button>' +
+    '<div class="bk-head-title">' + esc(book.title || '未命名') + '</div><div class="bk-step"></div></header>' +
+    '<div class="scroll bk-scroll bk-center">' +
+    (ready
+      ? '<div class="bk-ready-check">✓</div><h1 class="bk-big-title">这本书<br>准备好了</h1>'
+      : '<h1 class="bk-big-title">正在准备<br>这本书的世界</h1>' +
+        '<p class="bk-hint center">' +
+        (w.status === 'failed' ? '有阶段失败了，修正后只重试失败的部分，已完成的不用重来。'
+          : ui.worldPreparing ? '为你生成故事所需的环境，可以退出，回来会继续显示进度。'
+          : '准备被中断了，点继续准备会从未完成的阶段接着走。') + '</p>') +
+    '<div class="bk-progress-cover">' + coverHtml(book, 'setup') + '</div>' +
+    (ready
+      ? '<h2 class="bk-ready-title">' + esc(book.title || '未命名') + '</h2>' +
+        '<p class="bk-hint center">' + esc([((setup.castIds || []).map(id => personName(id)).join('、')),
+          setup.genre].filter(Boolean).join(' · ')) + '</p>' +
+        (outline ? '<section class="bk-card bk-outline"><div class="bk-card-title">故事大纲</div><p>' +
+          esc(outline) + '</p></section>' : '')
+      : '<div class="bk-progress-num">' + doneCount + ' / ' + WORLD_STAGES.length + '</div>' +
+        '<div class="bk-progress big"><i style="width:' + pct + '%"></i></div>' +
+        '<section class="bk-card bk-card-rows">' + rows + '</section>') +
+    (w.error ? '<p class="bk-error">' + esc(w.error) + '</p>' : '') +
+    (ready
+      ? '<button class="bk-primary" data-act="world-start">开始阅读 →</button>' +
+        '<p class="bk-foot-note">开始后整部手机将切换为这本书的世界</p>'
       : ui.worldPreparing
-        ? '<button class="btn" disabled style="opacity:.55">准备中…</button>'
-        : '<button class="btn" data-act="world-prepare">' +
-          (doneCount ? '继续准备' : '准备环境') + '</button>') +
-    '<button class="btn secondary" style="margin-top:10px" data-act="world-edit-setup">返回修改设定</button>' +
-    '<button class="btn secondary" style="margin-top:10px" data-act="book-exit">回到书架</button>' +
-    '</div></div>';
+        ? '<button class="bk-primary" disabled>准备中…</button>'
+        : '<button class="bk-primary" data-act="world-prepare">' +
+          (doneCount ? '继续准备' : '准备环境') + ' →</button>') +
+    (!ui.worldPreparing
+      ? '<button class="bk-ghost-btn block" data-act="world-edit-setup">返回修改设定</button>' : '') +
+    '</div>';
 }
+
 
 function collectWorldSetup(){
   const w = worldState();
   const get = id => { const el = document.getElementById(id); return el ? el.value : null; };
-  if (get('ws-genre') != null){
-    if (get('ws-book-title') != null && get('ws-book-title').trim())
-      activeBook().title = get('ws-book-title').trim().slice(0, 60);
-    w.setup.genre = get('ws-genre').trim();
-    w.setup.world = get('ws-world').trim();
-    w.setup.style = get('ws-style').trim();
-    w.setup.extra = get('ws-extra');
-    w.setup.namedNpcs = get('ws-npcs');
+  if (get('ws-book-title') != null && get('ws-book-title').trim())
+    activeBook().title = get('ws-book-title').trim().slice(0, 60);
+  if (get('ws-genre') != null) w.setup.genre = get('ws-genre').trim();
+  if (get('ws-world') != null) w.setup.world = get('ws-world').trim();
+  if (get('ws-style') != null) w.setup.style = get('ws-style').trim();
+  if (get('ws-extra') != null) w.setup.extra = get('ws-extra');
+  const castEls = document.querySelectorAll('.ws-cast');
+  if (castEls.length)
     w.setup.castIds = [...document.querySelectorAll('.ws-cast:checked')].map(el => el.value);
+  const autoEl = document.getElementById('ws-autonpc-toggle');
+  if (autoEl) w.setup.autoNpc = autoEl.checked ? 'yes' : 'no';
+  if (document.querySelector('[id^="ws-npc-"]') || ui.setupStep === 2){
+    const list = namedNpcList();
+    const out = list.map((n, i) => ({
+      name: (get('ws-npc-' + i + '-name') != null ? get('ws-npc-' + i + '-name') : n.name).trim(),
+      relation: (get('ws-npc-' + i + '-relation') != null ? get('ws-npc-' + i + '-relation') : n.relation).trim(),
+      role: (get('ws-npc-' + i + '-role') != null ? get('ws-npc-' + i + '-role') : n.role).trim(),
+      secret: (get('ws-npc-' + i + '-secret') != null ? get('ws-npc-' + i + '-secret') : n.secret).trim(),
+      knowsUser: document.getElementById('ws-npc-' + i + '-knows')
+        ? document.getElementById('ws-npc-' + i + '-knows').checked : n.knowsUser
+    }));
+    w.setup.namedNpcs = serializeNamedNpcs(out);
   }
   save();
   return w.setup;
@@ -2593,36 +2712,82 @@ function worldStart(){
   toast('游戏开始');
 }
 /* GM */
+
 function gmSheet(){
   const w = worldState();
   const rows = w.gm.filter(g => !g.used).map(g =>
-    '<div class="kv" style="align-items:flex-start"><span style="flex:1;line-height:1.55">' +
-    '<b>' + (g.scope === 'once' ? '只有一次' : '一直有效') + '</b>' +
-    (g.enabled ? '' : '（已停用）') + '<br>' + esc(g.text) + '</span>' +
-    '<span><button data-act="gm-toggle" data-arg="' + g.id + '">' + (g.enabled ? '停用' : '启用') + '</button>' +
-    '<button data-act="gm-edit" data-arg="' + g.id + '">编辑</button>' +
-    '<button data-act="gm-delete" data-arg="' + g.id + '">删除</button></span></div>').join('');
-  sheet('<h2>GM 指令（幕后）</h2>' +
-    '<p style="color:var(--muted);line-height:1.6">指令不进入叙事、聊天或人物记忆，保存不推进剧情。' +
-    '一次性指令只在下一轮成功生成的现实剧情中生效。</p>' +
-    (rows || '<p style="color:var(--muted)">还没有指令。</p>') +
-    '<div class="field"><label>新指令</label><textarea id="gm-text" rows="3"></textarea></div>' +
-    '<div style="display:flex;gap:10px"><button class="btn secondary" id="gm-add-persistent">一直有效</button>' +
-    '<button class="btn" id="gm-add-once">只有一次</button></div>');
-  const add = scope => () => {
+    '<div class="gm-card"><div class="gm-card-head">' +
+    '<span class="gm-tag' + (g.scope === 'once' ? ' once' : '') + '">' +
+    (g.scope === 'once' ? '● 只有一次 · 待生效' : '一直有效') + '</span>' +
+    (g.scope === 'once' ? '' :
+      '<span class="switch red"><input type="checkbox" data-change="gm-enabled" data-arg="' + g.id + '"' +
+      (g.enabled ? ' checked' : '') + '><span class="track"></span></span>') +
+    '</div><p>' + esc(g.text) + '</p>' +
+    '<div class="gm-card-btns"><button data-act="gm-edit" data-arg="' + g.id + '">' + bkIcon('edit') + '</button>' +
+    '<button data-act="gm-delete" data-arg="' + g.id + '">' + bkIcon('trash') + '</button></div></div>').join('');
+  sheet('<div class="bk-sheet"><h2>GM 指令</h2>' +
+    '<p class="bk-hint">幕后指令，不进入叙事、聊天或人物记忆，保存不推进剧情。一次性指令只在下一轮成功生成的现实剧情中生效。</p>' +
+    '<div class="gm-scope"><button id="gm-scope-persistent" class="on">一直有效</button>' +
+    '<button id="gm-scope-once">只有一次</button></div>' +
+    '<textarea id="gm-text" class="bk-textarea" rows="3" maxlength="500" placeholder="写下幕后指令…"></textarea>' +
+    '<button class="bk-primary" id="gm-add">保存指令</button>' +
+    '<div class="bk-sub-title" style="margin-top:18px">已保存</div>' +
+    (rows || '<p class="bk-hint">还没有指令。</p>') + '</div>');
+  let scope = 'persistent';
+  const setScope = v => { scope = v;
+    $('#gm-scope-persistent').classList.toggle('on', v === 'persistent');
+    $('#gm-scope-once').classList.toggle('on', v === 'once'); };
+  $('#gm-scope-persistent').onclick = () => setScope('persistent');
+  $('#gm-scope-once').onclick = () => setScope('once');
+  $('#gm-add').onclick = () => {
     const text = val('gm-text').trim();
     if (!text) return toast('先写指令内容');
     w.gm.push({ id: C.uid('gm'), scope, text, enabled: true, used: false, createdAt: now() });
     save(); gmSheet(); toast('GM 指令已保存，下一轮生效');
   };
-  $('#gm-add-persistent').onclick = add('persistent');
-  $('#gm-add-once').onclick = add('once');
 }
+
 const WORLD_ACTIONS = {
   'world-goto-reality': () => openApp('reality'),
   'world-goto-api': () => { closeSheet(); openApp('settings', 'api'); },
   'world-goto-contacts': () => { closeSheet(); openApp('contacts'); },
   'ws-pairing': p => { collectWorldSetup(); worldState().setup.pairing = p; save(); render(); },
+  'ws-step-next': () => { collectWorldSetup(); ui.setupStep = 2; save(); render(); },
+  'ws-step-back': () => { collectWorldSetup(); ui.setupStep = 1; save(); render(); },
+  'ws-cover': () => { collectWorldSetup(); pickImage(d => {
+    activeBook().cover = d; save(); render(); }, 800); },
+  'ws-style-chip': word => {
+    collectWorldSetup();
+    const s = worldState().setup;
+    const parts = (s.style || '').split(/[，,、\s]+/).filter(Boolean);
+    s.style = parts.includes(word)
+      ? parts.filter(x => x !== word).join('，')
+      : parts.concat(word).join('，');
+    Object.keys(formDrafts).forEach(k => { if (k.endsWith(':ws-style')) delete formDrafts[k]; });
+    persistFormDrafts(); save(); render();
+  },
+  'ws-npc-add': () => {
+    collectWorldSetup();
+    const list = namedNpcList();
+    list.push({ name: '', relation: '', role: '', secret: '', knowsUser: false });
+    worldState().setup.namedNpcs = serializeNamedNpcs(list);
+    ui.npcOpen = list.length - 1; save(); render();
+    const el = document.getElementById('ws-npc-' + ui.npcOpen + '-name');
+    if (el) el.focus();
+  },
+  'ws-npc-del': i => {
+    collectWorldSetup();
+    const list = namedNpcList(); list.splice(Number(i), 1);
+    worldState().setup.namedNpcs = serializeNamedNpcs(list);
+    ui.npcOpen = Math.min(ui.npcOpen, list.length - 1);
+    Object.keys(formDrafts).forEach(k => { if (/:ws-npc-/.test(k)) delete formDrafts[k]; });
+    persistFormDrafts(); save(); render();
+  },
+  'ws-npc-toggle': i => {
+    collectWorldSetup();
+    ui.npcOpen = ui.npcOpen === Number(i) ? -1 : Number(i);
+    save(); render();
+  },
   'ws-autonpc': v => { collectWorldSetup(); worldState().setup.autoNpc = v; save(); render(); },
   'world-prepare': () => worldPrepare(),
   'world-edit-setup': () => {
@@ -2807,6 +2972,9 @@ function bookHasContent(data){
 }
 function ensureBooksIn(st, makeId, nowMs){
   if (!Array.isArray(st.books) || !st.books.length){
+    /* 旧存档迁移：已有剧情/聊天时世界状态保持原样，绝不踢进新建设定 */
+    if (st.world && st.world.status === 'draft' && bookHasContent(bookDataFromState(st)))
+      st.world.status = 'legacy';
     st.books = [{ id: makeId(), title: deriveBookTitle(bookDataFromState(st), st.chars),
       cover: '', createdAt: nowMs, updatedAt: nowMs, data: null,
       slots: [null, null, null, null] }];
@@ -2960,39 +3128,45 @@ function importBookFile(onParsed){
 }
 
 /* ---------- 书架页 ---------- */
+
 function bookshelfPage(){
   ensureBooks();
-  const cur = activeBook();
-  const curMeta = bookMeta(cur);
-  const head = navbar('现实') +
-    '<div class="scroll shelf-scroll">' +
-    '<div class="shelf-head"><div><h1>书架</h1><p>一本书，一整部手机世界</p></div>' +
-    '<div class="shelf-tools">' +
-    '<button data-act="book-import">导入</button>' +
-    '<button class="shelf-new" data-act="book-new">＋ 新建</button></div></div>';
+  const cur = activeBook(); const curMeta = bookMeta(cur);
+  const q = (ui.shelfQ || '').trim();
+  const books = state.books.filter(b => !q || (b.title || '').includes(q) ||
+    bookMeta(b).castNames.join('').includes(q) || (bookMeta(b).genre || '').includes(q));
+  const head = '<div class="scroll shelf-scroll">' +
+    '<div class="shelf-head"><h1>书架</h1><div class="shelf-tools">' +
+    '<button data-act="book-import" aria-label="导入">' + bkIcon('save') + '</button>' +
+    '<button data-act="book-new" aria-label="新建">＋</button></div></div>' +
+    '<div class="shelf-search">' + bkIcon('search') +
+    '<input placeholder="搜索 ' + state.books.length + ' 本书" value="' + esc(ui.shelfQ || '') +
+    '" data-input="shelf-search"><span>' + state.books.length + '</span></div>';
   if (!state.books.length)
     return head + '<div class="shelf-empty"><div class="shelf-empty-art"></div>' +
       '<h2>书架还是空的</h2><p>新建一本书，或导入之前导出的 JSON。</p>' +
-      '<button class="btn shelf-red" data-act="book-new">新建一本书</button>' +
-      '<button class="btn secondary" style="margin-top:10px" data-act="book-import">导入 JSON</button></div></div>';
+      '<button class="bk-primary" data-act="book-new">新建一本书</button>' +
+      '<button class="bk-ghost-btn block" data-act="book-import">导入 JSON</button></div></div>';
   const reading = '<section class="reading-card">' + coverHtml(cur, 'large') +
     '<div class="reading-info"><span class="reading-tag">正在读</span>' +
     '<h2>' + esc(cur.title || '未命名') + '</h2>' +
     '<p>' + esc([curMeta.castNames.join('、'), curMeta.genre].filter(Boolean).join(' · ') || '尚未开始') + '</p>' +
-    '<p class="reading-sub">' + (curMeta.turns ? '回合 ' + curMeta.turns + ' · ' : '') +
-    esc(fmtStoryMs(curMeta.storyMs)) + (curMeta.place ? ' · ' + esc(curMeta.place) : '') + '</p>' +
-    '<button class="shelf-red-btn" data-act="book-continue">继续阅读</button></div></section>';
-  const grid = '<div class="shelf-grid">' + state.books.map(book => {
-    const meta = bookMeta(book);
-    return '<div class="shelf-item">' +
-      '<button class="shelf-cover-btn" data-act="book-open" data-arg="' + book.id + '">' +
-      coverHtml(book) + (book.id === state.activeBookId ? '<span class="shelf-badge">正在读</span>' : '') +
-      '</button>' +
-      '<div class="shelf-item-row"><span class="shelf-title">' + esc(book.title || '未命名') + '</span>' +
-      '<button class="shelf-dots" data-act="book-menu" data-arg="' + book.id + '" aria-label="书本菜单">···</button></div>' +
-      '<div class="shelf-sub">' + esc(meta.castNames.join('、') || meta.genre || '未开始') +
-      (meta.turns ? ' · 回合 ' + meta.turns : '') + '</div></div>';
-  }).join('') + '</div>';
+    '<div class="reading-bar"><i style="width:' + Math.min(100, 12 + curMeta.turns * 4) + '%"></i></div>' +
+    '<p class="reading-sub">' + (curMeta.turns ? '读到 回合 ' + curMeta.turns : '尚未开始') +
+    (curMeta.storyMs ? ' · ' + esc(fmtStoryMs(curMeta.storyMs)) : '') + '</p>' +
+    '<button class="reading-continue" data-act="book-continue">继续阅读 →</button></div></section>';
+  const grid = '<div class="shelf-section"><span>全部书籍</span><i></i><small>' +
+    books.length + ' 本</small></div>' +
+    (books.length ? '<div class="shelf-grid">' + books.map(book => {
+      const meta = bookMeta(book);
+      return '<div class="shelf-item">' +
+        '<button class="shelf-cover-btn" data-act="book-open" data-arg="' + book.id + '">' +
+        coverHtml(book) + '</button>' +
+        '<div class="shelf-item-row"><span class="shelf-title">' + esc(book.title || '未命名') + '</span>' +
+        '<button class="shelf-dots" data-act="book-menu" data-arg="' + book.id + '" aria-label="书本菜单">···</button></div>' +
+        '<div class="shelf-sub">' + (meta.turns ? '回合 ' + meta.turns :
+          esc(meta.castNames.join('、') || meta.genre || '未开始')) + '</div></div>';
+    }).join('') + '</div>' : '<p class="bk-hint center">没有找到这本书。</p>');
   return head + reading + grid +
     '<p class="shelf-count">共 ' + state.books.length + ' 本书</p></div>';
 }
@@ -3000,51 +3174,61 @@ function bookshelfPage(){
 /* ---------- GM 悬浮展开菜单 ---------- */
 function gmFabHtml(){
   const items = [
-    ['gm-open', '✎', 'GM 指令'],
-    ['book-slots', '▤', '保存 / 读取存档'],
-    ['book-config', '☰', '预设和世界书'],
-    ['book-info', 'ⓘ', '书本信息'],
-    ['book-exit', '↩', '退出当前书本']];
+    ['gm-open', 'terminal', 'GM 指令'],
+    ['book-slots', 'save', '保存/读取存档'],
+    ['book-config', 'list', '勾选预设和世界书'],
+    ['book-info', 'info', '查看书本信息'],
+    ['book-exit', 'exit', '退出当前书本']];
   return (ui.gmMenu
     ? '<div class="gm-menu-backdrop" data-act="gm-menu-close"></div>' +
       '<div class="gm-menu">' + items.map(([act, icon, label]) =>
         '<button class="gm-menu-item" data-act="' + act + '">' +
         '<span class="gm-menu-label">' + label + '</span>' +
-        '<span class="gm-menu-btn">' + icon + '</span></button>').join('') + '</div>'
+        '<span class="gm-menu-btn">' + bkIcon(icon) + '</span></button>').join('') + '</div>'
     : '') +
     '<button class="gm-fab' + (ui.gmMenu ? ' open' : '') + '" data-act="gm-menu-toggle" aria-label="GM 菜单">' +
     (ui.gmMenu ? '✕' : 'GM') + '</button>';
 }
 
 /* ---------- 存读档弹层 ---------- */
+
 function slotsSheet(){
   const book = activeBook();
   book.slots = normalizeSlots(book.slots);
   const cards = book.slots.map((slot, i) => {
     if (!slot)
-      return '<div class="slot-card empty"><div class="slot-head"><b>存档 ' + (i + 1) + '</b>' +
-        '<span>空槽位</span></div><div class="slot-btns">' +
-        '<button data-act="slot-save" data-arg="' + i + '">保存到这里</button>' +
-        '<button data-act="slot-import" data-arg="' + i + '">导入</button></div></div>';
+      return '<div class="slot-card empty"><div class="slot-title">存档位 ' + (i + 1) + '</div>' +
+        '<div class="slot-empty-row"><span class="slot-plus">＋</span>' +
+        '<span><b>空存档位</b><small>还没有保存的内容</small></span></div>' +
+        '<button class="slot-wide" data-act="slot-save" data-arg="' + i + '">保存到这里</button>' +
+        '<button class="slot-wide" data-act="slot-import" data-arg="' + i + '">⇩ 导入</button></div>';
     const meta = slot.meta || slotMetaFromData(slot.data);
-    return '<div class="slot-card"><div class="slot-head"><b>' + esc(slot.name) + '</b>' +
-      '<button class="slot-rename" data-act="slot-rename" data-arg="' + i + '">改名</button></div>' +
-      '<p>' + (slot.savedAt ? new Date(slot.savedAt).toLocaleString('zh-CN') : '') +
-      ' · 回合 ' + meta.turns + (meta.place ? ' · ' + esc(meta.place) : '') + '</p>' +
-      '<p>' + (meta.storyAt ? esc(fmtStoryMs(meta.storyAt)) + ' · ' : '') +
-      '聊天 ' + meta.chats + ' · 帖子 ' + meta.posts + ' · 人物 ' + meta.people + '</p>' +
+    const cast = (((slot.data || {}).world || {}).setup || {}).castIds || [];
+    return '<div class="slot-card"><div class="slot-head">' +
+      '<span class="slot-title">存档位 ' + (i + 1) + ' · ' + esc(slot.name) + '</span>' +
+      '<span class="slot-date">' + (slot.savedAt ? new Date(slot.savedAt).toLocaleString('zh-CN',
+        { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' }) : '') + '</span></div>' +
+      '<div class="slot-meta"><b>' + esc(cast.map(id => personName(id)).join('、') || book.title) +
+      ' · 第 ' + meta.turns + ' 回合</b>' +
+      '<span>' + bkIcon('pin') + esc([meta.place, meta.storyAt ? fmtStoryMs(meta.storyAt) : '']
+        .filter(Boolean).join(' · ')) + '</span>' +
+      '<span>' + meta.chats + ' 条聊天 · ' + meta.posts + ' 条帖子 · ' + meta.people + ' 个人物</span></div>' +
       '<div class="slot-btns">' +
-      '<button data-act="slot-save" data-arg="' + i + '">覆盖保存</button>' +
-      '<button data-act="slot-load" data-arg="' + i + '">读取</button>' +
-      '<button data-act="slot-export" data-arg="' + i + '">导出</button>' +
-      '<button data-act="slot-import" data-arg="' + i + '">导入</button>' +
-      '<button class="danger" data-act="slot-delete" data-arg="' + i + '">删除</button>' +
+      '<button class="slot-overwrite" data-act="slot-save" data-arg="' + i + '">覆盖保存</button>' +
+      '<button class="slot-load" data-act="slot-load" data-arg="' + i + '">读取</button></div>' +
+      '<div class="slot-btns">' +
+      '<button data-act="slot-export" data-arg="' + i + '">⇧ 导出</button>' +
+      '<button data-act="slot-import" data-arg="' + i + '">⇩ 导入</button>' +
+      '<button class="slot-icon-btn" data-act="slot-rename" data-arg="' + i + '" aria-label="改名">' + bkIcon('edit') + '</button>' +
+      '<button class="slot-icon-btn danger" data-act="slot-delete" data-arg="' + i + '" aria-label="删除">' + bkIcon('trash') + '</button>' +
       '</div></div>';
   }).join('');
-  sheet('<h2>保存 / 读取存档</h2>' +
-    '<p style="color:var(--muted);line-height:1.6">四个槽位，只属于《' + esc(book.title) +
-    '》。读取会直接覆盖当前进度。</p>' + cards);
+  sheet('<div class="bk-sheet"><div class="bk-sheet-head"><h2>' + bkIcon('save') + '存档与读档</h2>' +
+    '<button class="bk-close" data-act="sheet-close" aria-label="关闭">✕</button></div>' +
+    '<p class="bk-hint">《' + esc(book.title) + '》· 存档包含正文、人物、聊天、帖子与手机环境，读取会直接覆盖当前进度。</p>' +
+    cards + '</div>');
 }
+
 function saveSlot(i){
   const book = activeBook();
   const data = bookDataFromState(state);
@@ -3057,51 +3241,56 @@ function saveSlot(i){
 }
 
 /* ---------- 预设 / 世界书勾选 ---------- */
+
 function bookConfigSheet(){
   const wbIds = Array.isArray(state.bookWorldbookIds)
     ? state.bookWorldbookIds : state.worldbooks.map(b => b.id);
-  sheet('<h2>预设和世界书</h2>' +
-    '<p style="color:var(--muted);line-height:1.6">只对当前书生效，只有你能改。预设单选（现实剧情用），世界书可多选。</p>' +
-    '<div class="group-title">现实预设（单选）</div><div class="group">' +
+  sheet('<div class="bk-sheet"><h2>预设与世界书</h2>' +
+    '<div class="bk-sub-title">预设（单选）</div><section class="bk-card bk-card-rows">' +
     (state.presets.length ? state.presets.map(pr =>
-      '<button class="row" data-act="book-preset-pick" data-arg="' + pr.id + '">' +
-      '<span class="grow">' + esc(pr.name) + '</span>' +
-      (state.presetFor.reality === pr.id ? '<span class="shelf-check">✓</span>' : '') +
-      '</button>').join('') : '<div class="row">暂无预设</div>') + '</div>' +
-    '<div class="group-title" style="margin-top:14px">世界书（多选）</div><div class="group">' +
+      '<button class="bk-row" data-act="book-preset-pick" data-arg="' + pr.id + '">' +
+      '<span class="grow"><b>' + esc(pr.name) + '</b></span>' +
+      '<span class="bk-radio' + (state.presetFor.reality === pr.id ? ' on' : '') + '"></span></button>').join('')
+      : '<div class="bk-row">暂无预设</div>') + '</section>' +
+    '<div class="bk-sub-title">世界书（可多选）</div><section class="bk-card bk-card-rows">' +
     (state.worldbooks.length ? state.worldbooks.map(b =>
-      '<label class="row" style="cursor:pointer"><span class="grow">' + esc(b.name) + '</span>' +
-      '<input type="checkbox" data-change="book-wb-toggle" data-arg="' + b.id + '"' +
-      (wbIds.includes(b.id) ? ' checked' : '') + ' style="width:22px;height:22px"></label>').join('')
-      : '<div class="row">暂无世界书，去设置里导入或新建</div>') + '</div>' +
-    '<button class="btn secondary" style="margin-top:14px" data-act="sheet-close">完成</button>');
+      '<label class="bk-row" style="cursor:pointer"><span class="grow"><b>' + esc(b.name) + '</b></span>' +
+      '<input type="checkbox" class="bk-check" data-change="book-wb-toggle" data-arg="' + b.id + '"' +
+      (wbIds.includes(b.id) ? ' checked' : '') + '></label>').join('')
+      : '<div class="bk-row">暂无世界书，去设置里导入或新建</div>') + '</section>' +
+    '<p class="bk-foot-note">仅 User 可修改，下一轮生成生效</p>' +
+    '<button class="bk-primary" data-act="sheet-close">完成</button></div>');
 }
 
 /* ---------- 书本信息 ---------- */
+
 function bookInfoSheet(){
-  const book = activeBook();
-  const w = worldState();
-  const setup = w.setup || {};
+  const book = activeBook(); const w = worldState(); const setup = w.setup || {};
   const outline = (((w.stages || {})['world.history'] || {}).result || {}).outline || '';
   const cast = (setup.castIds || []).map(id => charById(id)).filter(Boolean);
   const npcs = w.npcs || [];
-  sheet('<div class="book-info-head">' + coverHtml(book, 'medium') +
-    '<div><h2 style="margin:0 0 6px">' + esc(book.title || '未命名') + '</h2>' +
-    '<p>' + esc([setup.genre, setup.pairing].filter(Boolean).join(' · ')) + '</p>' +
-    '<p>' + esc(setup.world || '') + '</p></div></div>' +
-    (setup.style ? '<div class="group-title">风格</div><p class="book-info-text">' + esc(setup.style) + '</p>' : '') +
-    (outline ? '<div class="group-title">故事大纲</div><p class="book-info-text">' + esc(outline) + '</p>' : '') +
-    '<div class="group-title">主要角色</div><div class="group">' +
-    (cast.length ? cast.map(c => '<div class="row">' + avatarHtml(c) +
-      '<span class="grow"><div>' + esc(c.name) + '</div><div class="sub">' +
-      esc([c.job, c.relation].filter(Boolean).join(' · ')) + '</div></span></div>').join('')
-      : '<div class="row">尚未选择</div>') + '</div>' +
-    '<div class="group-title" style="margin-top:14px">NPC</div><div class="group">' +
-    (npcs.length ? npcs.map(n => '<div class="row">' + avatarHtml(n) +
-      '<span class="grow"><div>' + esc(n.name) + '</div><div class="sub">' +
-      esc(n.role || n.bio || '') + '</div></span></div>').join('')
-      : '<div class="row">暂无 NPC</div>') + '</div>' +
-    '<button class="btn secondary" style="margin-top:14px" data-act="sheet-close">关闭</button>');
+  const meta = bookMeta(book);
+  const personRow = (person, sub) =>
+    '<div class="bk-row">' + avatarHtml(person) +
+    '<span class="grow"><b>' + esc(person.name) + '</b><small>' + esc(sub) + '</small></span>' +
+    '<span class="chev">›</span></div>';
+  sheet('<div class="bk-sheet"><h2>书本信息</h2>' +
+    '<div class="book-info-head">' + coverHtml(book, 'medium') +
+    '<div><h3>' + esc(book.title || '未命名') + '</h3>' +
+    '<p>' + esc([cast.map(c => c.name).join('、'), setup.genre, setup.pairing]
+      .filter(Boolean).join(' · ')) + '</p>' +
+    '<span class="bk-pill">回合 ' + meta.turns + '</span></div></div>' +
+    (setup.world ? '<section class="bk-card"><div class="bk-card-title">世界观</div><p class="bk-text">' +
+      esc(setup.world) + '</p></section>' : '') +
+    (outline ? '<section class="bk-card"><div class="bk-card-title">故事大纲</div><p class="bk-text">' +
+      esc(outline) + '</p></section>' : '') +
+    '<div class="bk-sub-title">角色</div><section class="bk-card bk-card-rows">' +
+    (cast.map(c => personRow(c, '主 Char' + (c.job ? ' · ' + c.job : '') +
+      (c.relation ? ' · ' + c.relation : ''))).join('') ||
+      '<div class="bk-row">尚未选择</div>') +
+    npcs.map(n => personRow(n, 'NPC' + (n.role || n.bio ? ' · ' + (n.role || n.bio) : ''))).join('') +
+    '</section>' +
+    '<button class="bk-ghost-btn block" data-act="sheet-close">关闭</button></div>');
 }
 
 /* ---------- 正文台词 / 旁白区分 ---------- */
@@ -3313,20 +3502,24 @@ PAGES.reality = {
     const s = currentSession();
     const d = new Date(storyNowMs());
     const place = s ? s.place : '尚未选择地点';
-    const head = '<div class="reality-top"><div class="when">' +
+    const maxTurnHead = s ? Math.max(0, ...s.entries.map(e => e.turnId || 0)) : 0;
+    const head = '<header class="bk-head reality-head">' +
+      '<button class="bk-back" data-act="back" aria-label="返回桌面">‹</button>' +
+      '<div class="bk-head-title">' + esc(activeBook().title || '现实') +
+      (maxTurnHead ? ' <span class="turn-pill">回合 ' + maxTurnHead + '</span>' : '') + '</div>' +
+      '<button class="bk-dots" data-act="world-setup-open" aria-label="世界">···</button></header>' +
+      '<div class="reality-sub">' +
       (worldState().status === 'active'
         ? (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + WEEK[d.getDay()] + ' ' +
           String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
         : WEEK[d.getDay()] + ' ' + fmtTime(now())) +
-      ' · ' + esc(place) + '</div><div class="where">' +
-      (s ? '在场：' + (s.charIds.length ? s.charIds.map(personName).join('、') : '独处') : '线下相处') +
-      ' <button data-act="reality-setup" style="color:var(--accent);min-height:28px">切换场景</button>' +
-      ' <button data-act="world-setup-open" style="color:var(--muted);min-height:28px">世界</button></div></div>' +
-      gmFabHtml();
+      ' · ' + esc(place) + ' · ' +
+      (s ? (s.charIds.length ? '在场：' + s.charIds.map(personName).join('、') : '独处') : '线下相处') +
+      ' <button data-act="reality-setup">切换场景</button></div>' + gmFabHtml();
     if (!s){
-      return navbar('现实') + head + '<div class="scroll"><div class="empty"><span class="big">'+UI_ICONS.door+'</span>' +
+      return head + '<div class="scroll bk-scroll"><div class="empty"><span class="big">'+UI_ICONS.door+'</span>' +
         '这是线下相处的地方。选一位在场角色和起始地点，就可以推门进去了。<br>' +
-        '<button class="btn" style="margin-top:14px" data-act="reality-setup">选择角色与地点</button></div></div>';
+        '<button class="bk-primary" style="margin-top:14px" data-act="reality-setup">选择角色与地点</button></div></div>';
     }
     ui.realityId = s.id;
     realityTurns(s);
@@ -3344,11 +3537,11 @@ PAGES.reality = {
       }
       return head + renderEntryHtml(e, s);
     }).join('');
-    return navbar('现实') + head +
+    return head +
     '<div class="scroll narration">' + (body || '<p class="para sys">场景已就绪，写下你的第一个动作或台词。</p>') +
     (ui.typing === 'reality' ? '<p class="para sys">……</p>' : '') + '</div>' +
-    '<div class="composer"><textarea rows="1" placeholder="你的动作或台词" data-draft="reality" id="reality-input"></textarea>' +
-    '<button class="round send" data-act="reality-send">↑</button></div>';
+    '<div class="composer reality-composer"><textarea rows="1" placeholder="写下你的行动或台词…" data-draft="reality" id="reality-input"></textarea>' +
+    '<button class="round send" data-act="reality-send" aria-label="发送">➤</button></div>';
   }
 };
 
@@ -6575,7 +6768,11 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-change]'); if (!el) return;
   const act = el.dataset.change, arg = el.dataset.arg;
-  if (act === 'wb-toggle'){
+  if (act === 'gm-enabled'){
+    const g = worldState().gm.find(x => x.id === arg);
+    if (g) g.enabled = el.checked;
+    save();
+  } else if (act === 'wb-toggle'){
     const b = state.worldbooks.find(x => x.id === arg);
     if (b) b.enabled = el.checked;
   } else if (act === 'book-wb-toggle'){
@@ -6601,7 +6798,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target.closest('[data-input]'); if (!el) return;
-  const map = { 'contact-search':'contactQ', 'wb-search':'wbQ', 'shop-search':'shopQ', 'live-search':'liveQuery', 'live-dm-search':'liveDmQuery', 'talk-search':'talkQuery' };
+  const map = { 'contact-search':'contactQ', 'wb-search':'wbQ', 'shop-search':'shopQ', 'live-search':'liveQuery', 'live-dm-search':'liveDmQuery', 'talk-search':'talkQuery', 'shelf-search':'shelfQ' };
   ui[map[el.dataset.input]] = el.value;
   const pos = el.selectionStart;
   render();
