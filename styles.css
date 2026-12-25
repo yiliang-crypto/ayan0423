@@ -1248,12 +1248,23 @@ body.editing #desktop{padding-top:calc(var(--sat) + 68px)}
 #desktop-grid .app-icon .label{font-size:calc(13px*var(--desk-scale,1));max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
 .desk-span-char{grid-column:span 4;grid-row:span 2}
 .desk-span-sq{grid-column:span 2;grid-row:span 2}
-.wg{height:100%;width:100%;min-height:0;min-width:0;overflow:hidden;touch-action:pan-y}
-body.editing #desktop-grid>*{touch-action:none}
+.wg{height:100%;width:100%;min-height:0;min-width:0;overflow:hidden}
+body.editing #desktop-grid>*,body.editing #dock>*{touch-action:none}
+#desktop-grid>*,#dock>*{touch-action:none;-webkit-touch-callout:none;-webkit-user-drag:none}
+#dock{user-select:none;-webkit-user-select:none}
+#desk-drag-layer{position:fixed;inset:0;z-index:60;pointer-events:none}
+.desk-drag-pos{position:absolute;left:0;top:0;will-change:transform}
+.desk-drag-scale{width:100%;height:100%;will-change:transform}
+.desk-dragging .label{opacity:0;transition:opacity .12s}
+.desk-dragging .glyph{animation:none!important}
+.dock-placeholder{width:calc(60px*var(--desk-scale,1));height:calc(60px*var(--desk-scale,1));flex:none}
+body.editing #desktop-grid>*:nth-child(2n) .glyph,body.editing #dock>*:nth-child(2n) .glyph{animation-delay:-.13s}
+body.editing #desktop-grid>*:nth-child(3n) .glyph,body.editing #dock>*:nth-child(3n) .glyph{animation-delay:-.07s}
+body.editing .wg:nth-child(2n){animation-delay:-.14s}
 body.editing .wg{animation:wiggle .28s infinite alternate}
 .desk-placeholder{visibility:hidden;opacity:0;background:none;border:none}
-.desk-dragging{position:fixed!important;z-index:30;margin:0;pointer-events:none;
-  animation:none!important;transform:scale(1.04);opacity:1;
+.desk-dragging{position:relative!important;margin:0;pointer-events:none;
+  animation:none!important;opacity:1;
   filter:drop-shadow(0 calc(26px*var(--desk-scale,1)) calc(40px*var(--desk-scale,1)) rgba(35,50,80,.42))}
 /* solid while dragging: glass translucency showed elements underneath as
    a double image; the dragged item must read as one opaque entity */

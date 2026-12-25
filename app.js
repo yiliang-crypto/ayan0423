@@ -597,6 +597,84 @@ function hysteresisGate(prev, key, now, x, y){
   const fire = now - prev.since >= 70 || dx*dx + dy*dy >= 24*24;
   return { fire, next:prev };
 }
+
+/* iOS-feel drag parameters (v52): single place to tune on device */
+var DESK_DRAG = { longPressMs:380, longPressCancelPx:9, editDragPx:4,
+  liftMs:120, liftScale:1.08, flipMs:180, flipEase:'cubic-bezier(.2,.8,.2,1)',
+  landMs:200, boundaryPadPx:8, dockExitPadPx:10, dockMax:4, edgeScrollPx:56 };
+function insertAtId(list, id, index){
+  const out = dedupeIds(list).filter(x => x !== id);
+  const i = Math.max(0, Math.min(out.length, index|0));
+  out.splice(i, 0, id);
+  return out;
+}
+/* preview layout from the drag-start snapshot: remove the dragged id from
+   wherever it was, insert it once at the candidate zone/index. Every other
+   id keeps its relative order; the snapshot itself is never mutated. */
+function previewLayout(snap, id, zone, index){
+  const order = snap.order.filter(x => x !== id);
+  const dock = snap.dock.filter(x => x !== id);
+  if (zone === 'dock') return { order, dock: insertAtId(dock, id, index) };
+  return { order: insertAtId(order, id, index), dock };
+}
+function validateDeskLayout(order, dock, snap){
+  if (!Array.isArray(order) || !Array.isArray(dock)) return false;
+  if (dock.length > DESK_DRAG.dockMax) return false;
+  if (dock.some(id => String(id).startsWith('widget:'))) return false;
+  const all = order.concat(dock);
+  if (new Set(all).size !== all.length) return false;
+  const want = snap.order.concat(snap.dock);
+  if (all.length !== want.length) return false;
+  const set = new Set(all);
+  return want.every(id => set.has(id));
+}
+/* insertion gap in the Dock from the pointer x alone (never from event
+   targets): placeholder centres for each candidate gap, nearest wins.
+   count = dock icons excluding the dragged one; empty dock -> gap 0. */
+function dockInsertIndex(rect, count, itemW, gap, x){
+  if (count <= 0) return 0;
+  const contentW = (count + 1) * itemW + count * gap;
+  const start = rect.left + (rect.width - contentW) / 2;
+  let best = 0, bd = Infinity;
+  for (let k = 0; k <= count; k++){
+    const c = start + k * (itemW + gap) + itemW / 2;
+    const d = Math.abs(x - c);
+    if (d < bd){ bd = d; best = k; }
+  }
+  return best;
+}
+/* Dock hit test in viewport coordinates against the real glass rect.
+   Entering needs the pointer inside the glass; leaving needs it ~10px
+   past the edge, so the boundary does not flicker. The rect already sits
+   above the home-indicator area, so the hit zone never extends into it. */
+function dockZoneAt(rect, x, y, wasIn){
+  const pad = wasIn ? DESK_DRAG.dockExitPadPx : 0;
+  return x >= rect.left - pad && x <= rect.right + pad &&
+         y >= rect.top - pad && y <= rect.bottom + pad;
+}
+/* target insertion slot from the dragged item's visual centre against
+   stable slot rects captured at drag start (never mid-animation rects).
+   Switching away from the previous slot requires crossing the midpoint
+   between slot centres by boundaryPadPx, so resting on a boundary or
+   jittering there keeps the last valid target. */
+function slotIndexForPoint(slots, cx, cy, prev, pad){
+  if (!slots.length) return 0;
+  let cand = 0, bd = Infinity;
+  slots.forEach((r, i) => {
+    const dx = cx - (r.left + r.right) / 2, dy = cy - (r.top + r.bottom) / 2;
+    const d = dx * dx + dy * dy;
+    if (d < bd){ bd = d; cand = i; }
+  });
+  if (prev == null || cand === prev || !slots[prev]) return cand;
+  const a = { x:(slots[prev].left + slots[prev].right) / 2,
+              y:(slots[prev].top + slots[prev].bottom) / 2 };
+  const b = { x:(slots[cand].left + slots[cand].right) / 2,
+              y:(slots[cand].top + slots[cand].bottom) / 2 };
+  const vx = b.x - a.x, vy = b.y - a.y;
+  const len = Math.hypot(vx, vy) || 1;
+  const proj = ((cx - (a.x + b.x) / 2) * vx + (cy - (a.y + b.y) / 2) * vy) / len;
+  return proj > (pad == null ? DESK_DRAG.boundaryPadPx : pad) ? cand : prev;
+}
 /* DESK_PURE_END */
 function resetDesktopOrder(){
   state.layout.desktopOrder = defaultDesktopOrder(state.layout.desktop);
@@ -621,7 +699,8 @@ function fitDesktop(){
    Any render outside an active drag removes them, so orphaned copies
    (second finger, interrupted landing) can never accumulate (v51). */
 function cleanupDragResidue(){
-  document.querySelectorAll('body > .desk-dragging').forEach(el => el.remove());
+  document.querySelectorAll('body > .desk-dragging, body > #desk-drag-layer').forEach(el => el.remove());
+  document.querySelectorAll('#dock .desk-placeholder').forEach(el => el.remove());
   document.querySelectorAll('#desktop-grid .desk-placeholder').forEach(el => el.remove());
 }
 function renderDesktop(){
@@ -651,277 +730,419 @@ function renderDesktop(){
   fitDesktop();
 }
 addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); });
-/* long-press to edit; drag icons/widgets, others make way live (v46) */
+/* Desktop drag, iOS home-screen feel (v52): tap / long-press / drag are
+   one pointer state machine. The dragged item lives in a top layer and
+   follows the finger 1:1; a single invisible placeholder previews the
+   insertion slot while neighbours FLIP aside. Layout state is only
+   committed once, on a valid release, from the drag-start snapshot. */
 (function desktopGestures(){
-  let pressTimer = null, startX = 0, startY = 0, moved = false;
-  let drag = null; // {el,id,fromDock,active,grabDX,grabDY,placeholder,downTarget,pointerId}
+  const P = DESK_DRAG;
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let press = null;   /* pointer down, not yet dragging */
+  let drag = null;    /* active drag (owns layer + placeholder) */
+  let landing = false;
+  let blankPress = null;
   const grid = () => $('#desktop-grid');
+  const dockEl = () => $('#dock');
+  const dist = (e, x, y) => Math.hypot(e.clientX - x, e.clientY - y);
   function findItem(id){
-    return document.querySelector('#desktop-grid [data-desk-id="' + id + '"]');
+    return document.querySelector('#desktop-grid [data-desk-id="' + id + '"]') ||
+           document.querySelector('#dock [data-desk-id="' + id + '"]');
   }
-  function beginDrag(el, id, fromDock){
-    drag = { el, id, fromDock, active:false, placeholder:null,
-      grabDX: startX - el.getBoundingClientRect().left,
-      grabDY: startY - el.getBoundingClientRect().top };
+  function glyphRect(el){
+    const g = el.querySelector ? el.querySelector('.glyph') : null;
+    return (g || el).getBoundingClientRect();
   }
-  function activateDrag(e){
-    cleanupDragResidue(); /* no stale clone may survive into a new drag */
-    const el = drag.el, r = el.getBoundingClientRect();
-    drag.active = true;
-    ui.deskDragActive = true;
-    if (!drag.fromDock){
-      const ph = document.createElement('div');
-      ph.className = 'desk-placeholder' +
-        (el.classList.contains('desk-span-char') ? ' desk-span-char' :
-         el.classList.contains('desk-span-sq') ? ' desk-span-sq' : '');
-      ph.dataset.placeholderFor = drag.id;
-      el.parentNode.insertBefore(ph, el);
-      drag.placeholder = ph;
+  function snapshot(){
+    ensureDesktopOrder();
+    return { order: state.layout.desktopOrder.slice(),
+             dock: state.layout.dock.slice() };
+  }
+  /* stable insertion slots: snapshot-order item rects + one append slot.
+     Captured once (and on scroll/resize), never from animating rects. */
+  function captureSlots(){
+    const items = [...grid().children].filter(k => k.dataset.deskId);
+    const slots = items.map(k => { const r = k.getBoundingClientRect();
+      return { left:r.left, top:r.top, right:r.right, bottom:r.bottom }; });
+    if (slots.length){
+      const last = slots[slots.length - 1], gr = grid().getBoundingClientRect();
+      const w = last.right - last.left, h = last.bottom - last.top;
+      if (w < gr.width / 2 && last.right + 12 + w <= gr.right + 1)
+        slots.push({ left:last.right + 12, top:last.top,
+                     right:last.right + 12 + w, bottom:last.bottom });
+      else
+        slots.push({ left:gr.left, top:last.bottom + 18,
+                     right:gr.left + Math.min(w, gr.width), bottom:last.bottom + 18 + h });
     }
-    el.style.width = r.width + 'px'; el.style.height = r.height + 'px';
-    el.classList.add('desk-dragging');
-    document.body.appendChild(el);
-    drag.lastX = e.clientX; drag.lastY = e.clientY;
-    drag.gate = null; drag.gateTimer = null; drag.rafId = null;
-    drag.layoutRects = gridRects(drag.placeholder);
-    drag.scrollAtCache = $('#desktop').scrollTop;
-    moveDragEl(e);
-    /* holding the finger at an edge keeps scrolling; placeholder is
-       recomputed after each scroll step so the target is not lost */
-    drag.scrollTimer = setInterval(() => {
-      if (!drag || !drag.active) return;
-      const desk = $('#desktop');
-      if (!desk.classList.contains('desk-scrollable')) return;
-      let dy = 0;
-      if (drag.lastY > innerHeight - 150) dy = 10;
-      else if (drag.lastY < 90) dy = -10;
-      if (!dy) return;
-      const before = desk.scrollTop;
-      desk.scrollTop += dy;
-      if (desk.scrollTop !== before){
-        drag.layoutRects = null;
-        updatePlaceholder({ clientX:drag.lastX, clientY:drag.lastY }, true);
-      }
-    }, 50);
+    return slots;
   }
-  function moveDragEl(e){
-    drag.el.style.left = (e.clientX - drag.grabDX) + 'px';
-    drag.el.style.top = (e.clientY - drag.grabDY) + 'px';
+  function captureDockGeom(){
+    const r = dockEl().getBoundingClientRect();
+    const icon = dockEl().querySelector('.app-icon .glyph');
+    const itemW = icon ? icon.getBoundingClientRect().width
+      : 60 * parseFloat(getComputedStyle($('#desktop')).getPropertyValue('--desk-scale') || 1);
+    return { rect:{ left:r.left, top:r.top, right:r.right, bottom:r.bottom,
+                    width:r.width, height:r.height }, itemW, gap:18 };
   }
-  function flipMove(ph, ref){
-    const kids = [...grid().children];
+  function effectiveDockGap(count){
+    const g = drag.dockGeom;
+    const contentW = (count + 1) * g.itemW + count * g.gap;
+    if (contentW <= g.rect.width - 32 || count <= 0) return g.gap;
+    return Math.max(6, (g.rect.width - 32 - (count + 1) * g.itemW) / count);
+  }
+  function flipAround(mutate){
+    const kids = [...grid().children, ...dockEl().children]
+      .filter(k => k !== drag.placeholder);
     const visual = new Map(kids.map(k => [k, k.getBoundingClientRect()]));
     kids.forEach(k => { if (k.getAnimations) k.getAnimations().forEach(a => a.cancel()); });
-    if (ref) ref.before(ph); else grid().appendChild(ph);
-    /* cache final layout rects BEFORE starting FLIP animations, so drop
-       judgement never reads mid-animation positions (the jitter source) */
-    drag.layoutRects = gridRects(ph);
-    drag.scrollAtCache = $('#desktop').scrollTop;
-    for (const k of grid().children){
-      if (k === ph || !k.animate) continue;
+    mutate();
+    if (reduced()) return;
+    for (const k of [...grid().children, ...dockEl().children]){
+      if (k === drag.placeholder || !k.animate) continue;
       const a = visual.get(k); if (!a) continue;
       const b = k.getBoundingClientRect();
       const dx = a.left - b.left, dy = a.top - b.top;
       if (dx || dy) k.animate(
         [{ transform:'translate(' + dx + 'px,' + dy + 'px)' }, { transform:'none' }],
-        { duration:230, easing:'cubic-bezier(.32,.72,.24,1)' });
+        { duration:P.flipMs, easing:P.flipEase });
     }
   }
-  function gridRects(exclude){
-    return [...grid().children]
-      .filter(k => k !== exclude && k.dataset.deskId)
-      .map(k => { const r = k.getBoundingClientRect();
-        return { id:k.dataset.deskId, el:k,
-          left:r.left, top:r.top, right:r.right, bottom:r.bottom }; });
-  }
-  function updatePlaceholder(e, force){
-    const ph = drag.placeholder; if (!ph) return;
-    if (!drag.layoutRects || drag.scrollAtCache !== $('#desktop').scrollTop){
-      [...grid().children].forEach(k => {
-        if (k.getAnimations) k.getAnimations().forEach(a => a.cancel()); });
-      drag.layoutRects = gridRects(ph);
-      drag.scrollAtCache = $('#desktop').scrollTop;
-    }
-    const rects = drag.layoutRects;
-    const drop = dropTargetForPoint(rects, e.clientX, e.clientY, e.clientY - drag.grabDY);
-    let ref = null;
-    if (drop.targetId){
-      const t = rects.find(r => r.id === drop.targetId).el;
-      ref = drop.after ? t.nextElementSibling : t;
-      if (ref === ph) ref = ph.nextElementSibling;
-    }
-    const already = ref ? ph.nextElementSibling === ref
-      : ph === grid().lastElementChild;
-    if (already){ drag.gate = null; return; }
-    const key = (drop.targetId || 'END') + (drop.after ? ':a' : ':b');
-    if (!force){
-      const g = hysteresisGate(drag.gate, key, performance.now(), e.clientX, e.clientY);
-      drag.gate = g.next;
-      if (!g.fire){
-        clearTimeout(drag.gateTimer);
-        drag.gateTimer = setTimeout(() => {
-          if (drag && drag.active)
-            updatePlaceholder({ clientX:drag.lastX, clientY:drag.lastY });
-        }, 75);
-        return;
+  /* move the single placeholder to preview zone/index; only called when
+     the target actually changed, so neighbours never re-flip in place */
+  function setPreview(zone, index, force){
+    if (!force && drag.zone === zone && drag.index === index) return;
+    drag.zone = zone; drag.index = index;
+    const ph = drag.placeholder;
+    flipAround(() => {
+      if (zone === 'dock'){
+        ph.className = 'desk-placeholder dock-placeholder';
+        const nodes = [...dockEl().children].filter(k => k !== ph);
+        dockEl().style.gap = effectiveDockGap(nodes.length) + 'px';
+        if (nodes[index]) nodes[index].before(ph); else dockEl().appendChild(ph);
+      } else {
+        ph.className = 'desk-placeholder' + drag.spanClass;
+        dockEl().style.gap = '';
+        const nodes = [...grid().children].filter(k => k !== ph);
+        if (nodes[index]) nodes[index].before(ph); else grid().appendChild(ph);
       }
-    }
-    drag.gate = null;
-    clearTimeout(drag.gateTimer);
-    flipMove(ph, ref);
+    });
   }
-  function finishDrag(e, cancelled){
-    if (!drag) return;
-    const d = drag; drag = null;
+  function visualCenter(e){
+    return { x: e.clientX - drag.grabDX + drag.elW / 2,
+             y: e.clientY - drag.grabDY + drag.elH / 2 };
+  }
+  function updatePreview(e){
+    const c = visualCenter(e);
+    const isApp = !!APPS[drag.id];
+    const dockCount = drag.snap.dock.filter(id => id !== drag.id).length;
+    const dockEligible = isApp && dockCount < P.dockMax;
+    const inDock = dockZoneAt(drag.dockGeom.rect, e.clientX, e.clientY,
+                              drag.zone === 'dock');
+    if (inDock && dockEligible){
+      const gap = effectiveDockGap(dockCount);
+      setPreview('dock',
+        dockInsertIndex(drag.dockGeom.rect, dockCount, drag.dockGeom.itemW, gap, c.x));
+      return;
+    }
+    /* transition band just above the Dock: keep the last preview instead
+       of flickering between zones; release re-judges the real zone */
+    if (drag.zone === 'dock' && e.clientY < drag.dockGeom.rect.top &&
+        e.clientY > drag.dockGeom.rect.top - 28 &&
+        e.clientX >= drag.dockGeom.rect.left - P.dockExitPadPx &&
+        e.clientX <= drag.dockGeom.rect.right + P.dockExitPadPx) return;
+    const dy = drag.scrollAtCapture - $('#desktop').scrollTop;
+    const slots = dy ? drag.slots.map(r => ({ left:r.left, right:r.right,
+      top:r.top + dy, bottom:r.bottom + dy })) : drag.slots;
+    const prev = drag.zone === 'desk' ? drag.index : null;
+    setPreview('desk', slotIndexForPoint(slots, c.x, c.y, prev, P.boundaryPadPx));
+  }
+  function moveLayer(e){
+    drag.posEl.style.transform = 'translate3d(' + (e.clientX - drag.grabDX) +
+      'px,' + (e.clientY - drag.grabDY) + 'px,0)';
+  }
+  function activateDrag(e){
+    cleanupDragResidue();
+    const el = press.el, r = el.getBoundingClientRect(), gr = glyphRect(el);
+    const snap = snapshot();
+    const fromDock = press.fromDock;
+    drag = { el, id:press.id, fromDock, snap, pointerId:press.pointerId,
+      grabDX: press.startX - r.left, grabDY: press.startY - r.top,
+      glyphDX: gr.left - r.left, glyphDY: gr.top - r.top,
+      glyphW: gr.width, glyphH: gr.height, elW:r.width, elH:r.height,
+      spanClass: el.classList.contains('desk-span-char') ? ' desk-span-char' :
+                 el.classList.contains('desk-span-sq') ? ' desk-span-sq' : '',
+      zone: fromDock ? 'dock' : 'desk',
+      index: fromDock ? snap.dock.indexOf(press.id) : snap.order.indexOf(press.id),
+      lastX:e.clientX, lastY:e.clientY, rafId:null, scrollTimer:null };
+    drag.origin = { zone:drag.zone, index:drag.index };
+    ui.deskDragActive = true;
+    drag.slots = captureSlots();
+    drag.scrollAtCapture = $('#desktop').scrollTop;
+    drag.dockGeom = captureDockGeom();
+    /* freeze the Dock glass: size/position must not change while a
+       placeholder previews inside it */
+    const dr = drag.dockGeom.rect, dk = dockEl();
+    dk.style.width = dr.width + 'px'; dk.style.height = dr.height + 'px';
+    dk.style.left = dr.left + 'px'; dk.style.transform = 'none';
+    const ph = document.createElement('div');
+    ph.dataset.placeholderFor = drag.id;
+    drag.placeholder = ph;
+    el.before(ph);
+    /* top layer: position wrapper (translate) > scale wrapper > item.
+       Separate wrappers so follow, lift-scale and jiggle never overwrite
+       each other's transform. */
+    const layer = document.createElement('div'); layer.id = 'desk-drag-layer';
+    const pos = document.createElement('div'); pos.className = 'desk-drag-pos';
+    const scale = document.createElement('div'); scale.className = 'desk-drag-scale';
+    pos.style.width = r.width + 'px'; pos.style.height = r.height + 'px';
+    scale.style.transformOrigin = drag.grabDX + 'px ' + drag.grabDY + 'px';
+    el.style.width = r.width + 'px'; el.style.height = r.height + 'px';
+    el.classList.add('desk-dragging');
+    scale.appendChild(el); pos.appendChild(scale); layer.appendChild(pos);
+    document.body.appendChild(layer);
+    drag.layer = layer; drag.posEl = pos; drag.scaleEl = scale;
+    setPreview(drag.zone, drag.index, true);
+    moveLayer(e);
+    if (!reduced() && scale.animate)
+      scale.animate([{ transform:'scale(1)' },
+                     { transform:'scale(' + P.liftScale + ')' }],
+        { duration:P.liftMs, easing:P.flipEase, fill:'forwards' });
+    else scale.style.transform = 'scale(' + P.liftScale + ')';
+    drag.scrollTimer = setInterval(() => {
+      if (!drag) return;
+      const desk = $('#desktop');
+      if (!desk.classList.contains('desk-scrollable')) return;
+      let dy = 0;
+      if (drag.lastY > innerHeight - P.edgeScrollPx - 90) dy = 10;
+      else if (drag.lastY < P.edgeScrollPx + 40) dy = -10;
+      if (!dy) return;
+      const before = desk.scrollTop;
+      desk.scrollTop += dy;
+      if (desk.scrollTop !== before)
+        updatePreview({ clientX:drag.lastX, clientY:drag.lastY });
+    }, 50);
+  }
+  function cleanupDragDom(d){
     if (d.scrollTimer) clearInterval(d.scrollTimer);
-    clearTimeout(d.gateTimer);
     if (d.rafId) cancelAnimationFrame(d.rafId);
-    /* settle any running make-way animations so the landing target is final */
-    [...grid().children].forEach(k => {
+    if (d.layer) d.layer.remove();
+    if (d.placeholder) d.placeholder.remove();
+    const dk = dockEl();
+    dk.style.width = ''; dk.style.height = ''; dk.style.left = '';
+    dk.style.transform = ''; dk.style.gap = '';
+    ui.deskDragActive = false;
+    ui.deskRenderQueued = false;
+  }
+  /* land the layer onto the placeholder's final rect, then hand over to
+     the real item in the same frame: no missing frame, no double image */
+  function landAndFinish(d, commit){
+    landing = true;
+    [...grid().children, ...dockEl().children].forEach(k => {
       if (k.getAnimations) k.getAnimations().forEach(a => a.finish()); });
-    let landRect = null, apply = null;
-    if (d.active && !cancelled){
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      const inDock = !!(under && under.closest && under.closest('#dock'));
-      if (d.fromDock){
-        if (inDock){
-          const t = under && under.closest ?
-            under.closest('#dock .app-icon') : null;
-          landRect = (t || $('#dock')).getBoundingClientRect();
-          apply = () => moveIcon(d.id, t ? t.dataset.app : null, true);
-        } else {
-          const drop = dropTargetForPoint(gridRects(null), e.clientX, e.clientY, e.clientY - d.grabDY);
-          apply = () => moveIcon(d.id, drop.targetId, false, drop.after);
-          const t = drop.targetId ? findItem(drop.targetId) : null;
-          landRect = t ? t.getBoundingClientRect() : null;
-        }
-      } else if (inDock && APPS[d.id]){
-        landRect = $('#dock').getBoundingClientRect();
-        apply = () => moveIcon(d.id, null, true);
-      } else if (d.placeholder){
-        landRect = d.placeholder.getBoundingClientRect();
-        apply = () => {
-          const ids = dedupeIds([...grid().children].map(k =>
-            k === d.placeholder ? d.id : k.dataset.deskId).filter(Boolean));
-          state.layout.desktopOrder = ids;
-          ensureDesktopOrder();
-        };
-      }
-    } else if (d.placeholder){
-      landRect = d.placeholder.getBoundingClientRect(); /* cancelled: slide home */
-    }
+    const ph = d.placeholder.getBoundingClientRect();
+    let tx, ty;
+    if (d.zone === 'dock'){
+      tx = ph.left + ph.width / 2 - d.glyphDX - d.glyphW / 2;
+      ty = ph.top + ph.height / 2 - d.glyphDY - d.glyphH / 2;
+    } else { tx = ph.left; ty = ph.top; }
     let doneFired = false;
     const done = () => {
       if (doneFired) return; doneFired = true;
-      try { if (apply){ apply(); save(); } } catch(err){}
-      d.el.remove();
-      if (d.placeholder) d.placeholder.remove();
-      ui.deskDragActive = false;
-      ui.deskRenderQueued = false;
-      renderDesktop(); /* full rebuild + residue sweep: exactly one copy */
+      if (commit){
+        const next = previewLayout(d.snap, d.id, d.zone, d.index);
+        if (validateDeskLayout(next.order, next.dock, d.snap)){
+          try {
+            state.layout.desktopOrder = next.order;
+            state.layout.dock = next.dock;
+            ensureDesktopOrder();
+            JSON.stringify(state); /* serialisable before we call it saved */
+            save();
+          } catch(err){
+            state.layout.desktopOrder = d.snap.order;
+            state.layout.dock = d.snap.dock;
+            ensureDesktopOrder();
+            toast('排列保存失败，已恢复原顺序');
+          }
+        }
+      }
+      cleanupDragDom(d);
+      landing = false;
+      renderDesktop();
     };
-    /* watchdog: whatever happens above, the clone and the render lock
-       must not survive — a stuck deskDragActive would freeze the desktop */
-    setTimeout(() => { if (!doneFired){ d.el.remove();
-      if (d.placeholder) d.placeholder.remove();
-      ui.deskDragActive = false; renderDesktop(); } }, 700);
-    if (d.active && landRect && d.el.animate){
-      const r = d.el.getBoundingClientRect();
-      const dx = landRect.left + (landRect.width - r.width) / 2 - r.left;
-      const dy = landRect.top + (landRect.height - r.height) / 2 - r.top;
-      const anim = d.el.animate(
-        [{ transform:'translate(0,0) scale(1.04)' },
-         { transform:'translate(' + dx + 'px,' + dy + 'px) scale(1)' }],
-        { duration:200, easing:'cubic-bezier(.32,.72,.24,1)', fill:'forwards' });
-      anim.onfinish = done; anim.oncancel = done;
+    setTimeout(() => { if (!doneFired) done(); }, 700); /* watchdog */
+    const fromX = d.lastX - d.grabDX, fromY = d.lastY - d.grabDY;
+    if (!reduced() && d.posEl.animate){
+      const a = d.posEl.animate(
+        [{ transform:'translate3d(' + fromX + 'px,' + fromY + 'px,0)' },
+         { transform:'translate3d(' + tx + 'px,' + ty + 'px,0)' }],
+        { duration:P.landMs, easing:P.flipEase, fill:'forwards' });
+      if (d.scaleEl.animate) d.scaleEl.animate(
+        [{ transform:'scale(' + P.liftScale + ')' }, { transform:'scale(1)' }],
+        { duration:P.landMs, easing:P.flipEase, fill:'forwards' });
+      a.onfinish = done; a.oncancel = done;
     } else done();
+  }
+  function finishDrag(e, cancelled){
+    if (!drag || landing) return;
+    const d = drag; drag = null;
+    if (d.rafId) cancelAnimationFrame(d.rafId);
+    d.lastX = e.clientX; d.lastY = e.clientY;
+    /* final coordinates first: never lose the last animation frame */
+    drag = d; updatePreview(e); drag = null;
+    const inDockGlass = dockZoneAt(d.dockGeom.rect, e.clientX, e.clientY, false);
+    /* released in the transition band above the glass: the retained Dock
+       preview does not count, re-judge as a desktop drop */
+    if (!cancelled && d.zone === 'dock' && !inDockGlass &&
+        e.clientY <= d.dockGeom.rect.bottom + P.dockExitPadPx){
+      const c = { x:e.clientX - d.grabDX + d.elW / 2,
+                  y:e.clientY - d.grabDY + d.elH / 2 };
+      drag = d;
+      setPreview('desk', slotIndexForPoint(d.slots, c.x, c.y, null, P.boundaryPadPx), true);
+      drag = null;
+    }
+    const dockCount = d.snap.dock.filter(id => id !== d.id).length;
+    const invalid = cancelled ||
+      e.clientY > d.dockGeom.rect.bottom + P.dockExitPadPx ||
+      e.clientX < 0 || e.clientX > innerWidth || e.clientY < 0 ||
+      (inDockGlass && (!APPS[d.id] || dockCount >= P.dockMax));
+    if (invalid){
+      /* roll back: placeholder returns to the origin slot, neighbours
+         slide back, nothing is written */
+      drag = d;
+      setPreview(d.origin.zone, d.origin.index, true);
+      drag = null;
+      d.zone = d.origin.zone; d.index = d.origin.index;
+      landAndFinish(d, false);
+      return;
+    }
+    landAndFinish(d, true);
+  }
+  function cancelPress(){
+    if (press && press.timer) clearTimeout(press.timer);
+    press = null; blankPress = null;
   }
   document.addEventListener('pointerdown', e => {
     if (!$('#app-window').hidden) return;
-    /* a second finger (or a press during landing) must not overwrite the
-       drag reference — that orphaned the first fixed clone on body (v51) */
-    if (drag || ui.deskDragActive) return;
-    const item = e.target.closest ? e.target.closest('#desktop-grid > [data-desk-id]') : null;
-    const dockIcon = !item && e.target.closest ? e.target.closest('#dock .app-icon') : null;
-    if (!item && !dockIcon) return;
-    startX = e.clientX; startY = e.clientY; moved = false;
-    const id = item ? item.dataset.deskId : dockIcon.dataset.app;
-    const downTarget = e.target;
-    if (ui.editing){ beginDrag(item || dockIcon, id, !!dockIcon); drag.downTarget = downTarget; drag.pointerId = e.pointerId; return; }
-    pressTimer = setTimeout(() => {
-      if (moved) return;
-      ui.editing = true; renderDesktop();
-      const fresh = item ? findItem(id) :
-        document.querySelector('#dock [data-app="' + id + '"]');
-      if (fresh){ beginDrag(fresh, id, !!dockIcon); drag.downTarget = downTarget; drag.pointerId = e.pointerId; }
-    }, 480);
-    drag = { pending:true, id, fromDock:!!dockIcon, downTarget, el:item || dockIcon, active:false, pointerId:e.pointerId };
+    if (press || drag || landing || ui.deskDragActive) return; /* one pointer */
+    if (e.button != null && e.button !== 0) return;
+    const item = e.target.closest ?
+      e.target.closest('#desktop-grid > [data-desk-id], #dock > [data-desk-id]') : null;
+    if (!item){
+      if (ui.editing && e.target.closest && e.target.closest('#desktop') &&
+          !e.target.closest('#edit-done, #widget-reset, #dock'))
+        blankPress = { pointerId:e.pointerId, x:e.clientX, y:e.clientY };
+      return;
+    }
+    const fromDock = !!item.closest('#dock');
+    press = { pointerId:e.pointerId, id:item.dataset.deskId, fromDock, el:item,
+      downTarget:e.target, startX:e.clientX, startY:e.clientY,
+      wasEditing:ui.editing, longPressed:false, cancelled:false, timer:null };
+    try { item.setPointerCapture(e.pointerId); } catch(err){}
+    if (!ui.editing){
+      press.timer = setTimeout(() => {
+        if (!press || press.cancelled) return;
+        press.longPressed = true;
+        ui.editing = true; renderDesktop();
+        const fresh = findItem(press.id);
+        if (fresh){ press.el = fresh;
+          try { fresh.setPointerCapture(press.pointerId); } catch(err){} }
+      }, P.longPressMs);
+    }
   });
   document.addEventListener('pointermove', e => {
-    if (drag && drag.pointerId != null && e.pointerId !== drag.pointerId) return;
-    if (Math.abs(e.clientX-startX) + Math.abs(e.clientY-startY) > 8){
-      moved = true; clearTimeout(pressTimer);
+    if (drag){
+      if (e.pointerId !== drag.pointerId) return;
+      drag.lastX = e.clientX; drag.lastY = e.clientY;
+      if (drag.rafId) return;
+      drag.rafId = requestAnimationFrame(() => {
+        if (!drag) return;
+        drag.rafId = null;
+        moveLayer({ clientX:drag.lastX, clientY:drag.lastY });
+        updatePreview({ clientX:drag.lastX, clientY:drag.lastY });
+      });
+      return;
     }
-    if (!drag || drag.pending || !ui.editing) return;
-    if (!drag.active){
-      if (!moved) return;
+    if (!press || e.pointerId !== press.pointerId) return;
+    const d = dist(e, press.startX, press.startY);
+    if (!ui.editing){
+      if (d > P.longPressCancelPx){
+        /* hand the gesture back to desktop scrolling; no tap, no launch */
+        press.cancelled = true;
+        clearTimeout(press.timer);
+      }
+      return;
+    }
+    if (d >= P.editDragPx){
+      const p = press; press = null;
+      clearTimeout(p.timer);
+      press = p;
       activateDrag(e);
+      press = null;
     }
-    drag.lastX = e.clientX; drag.lastY = e.clientY;
-    if (drag.rafId) return;
-    const ev = { clientX:e.clientX, clientY:e.clientY };
-    drag.rafId = requestAnimationFrame(() => {
-      if (!drag || !drag.active) return;
-      drag.rafId = null;
-      moveDragEl({ clientX:drag.lastX, clientY:drag.lastY });
-      updatePlaceholder({ clientX:drag.lastX, clientY:drag.lastY });
-    });
   });
   document.addEventListener('pointerup', e => {
-    if (drag && drag.pointerId != null && e.pointerId !== drag.pointerId) return;
-    clearTimeout(pressTimer);
-    if (drag && !drag.pending && drag.active){ finishDrag(e, false); return; }
-    const wasEditing = ui.editing;
-    const d = drag; drag = null;
-    if (wasEditing || moved || !d) return;
-    const t = d.downTarget;
-    const wgEl = t.closest ? t.closest('[data-widget-app]') : null;
-    if (wgEl && !d.fromDock && WIDGET_IDS.includes(d.id)){
+    if (blankPress && e.pointerId === blankPress.pointerId){
+      const tap = dist(e, blankPress.x, blankPress.y) <= P.longPressCancelPx;
+      blankPress = null;
+      if (tap && ui.editing){ ui.editing = false; renderDesktop(); }
+      return;
+    }
+    if (drag){
+      if (e.pointerId !== drag.pointerId) return;
+      finishDrag(e, false);
+      return;
+    }
+    if (!press || e.pointerId !== press.pointerId) return;
+    const p = press; press = null;
+    clearTimeout(p.timer);
+    if (p.wasEditing || p.longPressed || p.cancelled) return; /* no launch */
+    if (dist(e, p.startX, p.startY) > P.longPressCancelPx) return;
+    const wgEl = p.downTarget.closest ?
+      p.downTarget.closest('[data-widget-app]') : null;
+    if (wgEl && !p.fromDock && WIDGET_IDS.includes(p.id)){
       openApp(wgEl.dataset.widgetApp, wgEl.dataset.widgetPage || undefined); return;
     }
-    if (APPS[d.id]) openApp(d.id);
+    if (APPS[p.id]) openApp(p.id);
   });
-  document.addEventListener('pointercancel', e => {
-    if (drag && drag.pointerId != null && e.pointerId !== drag.pointerId) return;
-    clearTimeout(pressTimer);
-    if (drag && !drag.pending && drag.active) finishDrag(e, true);
-    else drag = null;
+  const cancelGesture = e => {
+    if (drag && (!e || e.pointerId === drag.pointerId)){
+      finishDrag({ clientX:drag.lastX, clientY:drag.lastY }, true);
+      return;
+    }
+    if (!e || (press && e.pointerId === press.pointerId)) cancelPress();
+    if (e && blankPress && e.pointerId === blankPress.pointerId) blankPress = null;
+  };
+  document.addEventListener('pointercancel', cancelGesture);
+  document.addEventListener('lostpointercapture', e => {
+    if (landing) return; /* normal after pointerup: already landing */
+    cancelGesture(e);
   });
-  /* backgrounding mid-drag: cancel cleanly, never leave a fixed clone */
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && drag && !drag.pending && drag.active)
-      finishDrag({ clientX:drag.lastX || startX, clientY:drag.lastY || startY }, true);
+    if (document.hidden) cancelGesture(null);
+  });
+  addEventListener('blur', () => cancelGesture(null));
+  let lastOrient = innerWidth > innerHeight;
+  addEventListener('resize', () => {
+    const orient = innerWidth > innerHeight;
+    if (drag && orient !== lastOrient){
+      cancelGesture(null); /* cannot reliably remap across rotation */
+    } else if (drag){
+      drag.slots = captureSlots();
+      drag.scrollAtCapture = $('#desktop').scrollTop;
+      const keep = drag.dockGeom;
+      drag.dockGeom = captureDockGeom();
+      drag.dockGeom.rect = keep.rect; /* glass stays frozen mid-drag */
+    }
+    lastOrient = orient;
+  });
+  document.addEventListener('contextmenu', e => {
+    if (e.target.closest && e.target.closest('#desktop')) e.preventDefault();
+  });
+  document.addEventListener('dragstart', e => {
+    if (e.target.closest && e.target.closest('#desktop')) e.preventDefault();
   });
   $('#edit-done').addEventListener('click', () => { ui.editing = false; renderDesktop(); });
 })();
-function moveIcon(app, targetId, toDock, after){
-  const L = state.layout;
-  ensureDesktopOrder();
-  const fromDock = L.dock.includes(app);
-  L.dock = L.dock.filter(a => a !== app);
-  L.desktopOrder = L.desktopOrder.filter(id => id !== app);
-  if (toDock && !fromDock && L.dock.length >= 4){
-    toast('Dock 最多放四个'); toDock = false;
-  }
-  if (toDock){
-    const idx = targetId ? L.dock.indexOf(targetId) : -1;
-    if (idx >= 0) L.dock.splice(idx, 0, app); else L.dock.push(app);
-    L.dock = dedupeIds(L.dock);
-  } else {
-    L.desktopOrder = reorderInsert(L.desktopOrder, app, targetId, !!after);
-  }
-  ensureDesktopOrder();
-}
 /* left-edge swipe back inside apps */
 (function edgeSwipe(){
   let sx = null, sy = null;
