@@ -144,7 +144,7 @@ function defaultState(){
     user: { id:'user', name:'', callName:'', bio:'', avatar:'', bg:'' },
     chars: [],                       // {id,name,avatar,job,personality,speech,relation,background,places,routine,extra}
     layout: { desktop:['feed','shop','food','album','calendar','settings'],
-              dock:['chat','reality','contacts','looks'] },
+              dock:['chat','reality','contacts','looks'], widgetPos:null },
     wallpaper: '',
     customIcons: {},
     shopFavs: [],
@@ -461,7 +461,7 @@ function desktopWidgetsHtml(){
     '<span class="wg-nnum">' + n + '</span></button>';
   const talkIcon = '<svg class="wg-nicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
     'stroke-width="1.8" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8c-1.2 0-2.4-.3-3.4-.7L4 20l.8-3.9A8 8 0 1 1 21 12Z"/></svg>';
-  return '<section class="wg wg-char" data-widget-app="looks" role="button" aria-label="Char 状态">' +
+  return '<section class="wg wg-char" data-widget="char" data-widget-app="looks" role="button" aria-label="Char 状态">' +
       '<span class="wg-spark" aria-hidden="true">✦</span>' +
       '<div class="wg-char-main">' +
         (main ? avatarHtml(main, 'wg-avatar') : '<span class="avatar wg-avatar">a</span>') +
@@ -473,8 +473,7 @@ function desktopWidgetsHtml(){
         '</div></div>' +
       '<div class="wg-os">（' + esc(os || '……') + '）</div>' +
     '</section>' +
-    '<div class="wg-squares">' +
-      '<section class="wg wg-notif" aria-label="通知">' +
+      '<section class="wg wg-notif" data-widget="notif" aria-label="通知">' +
         '<div class="wg-nhead"><span>NOTIFICATION</span>' +
         (c.total ? '<span class="wg-redbadge">' + (c.total > 99 ? '99+' : c.total) + '</span>' : '') +
         '</div>' +
@@ -483,7 +482,7 @@ function desktopWidgetsHtml(){
         notifRow('feed', 'notifications', 'Live', c.live) +
         notifRow('reality', '', '系统提示', c.sys) +
       '</section>' +
-      '<section class="wg wg-cal" data-widget-app="calendar" role="button" aria-label="日历">' +
+      '<section class="wg wg-cal" data-widget="cal" data-widget-app="calendar" role="button" aria-label="日历">' +
         '<div class="wg-cal-top"><span class="wg-dday">' +
           (dday == null ? 'D-—' : dday === 0 ? 'D-day' : 'D-' + dday) +
           ' <small>days</small></span><span class="wg-doy">#' + doy + '</span></div>' +
@@ -498,8 +497,46 @@ function desktopWidgetsHtml(){
               '<span class="wg-cal-title">' + esc(x.e.title || '') + '</span></div>';
           }).join('') : '<div><span>no plans</span></div>') +
         '</div>' +
-      '</section>' +
-    '</div>';
+      '</section>';
+}
+/* widget free positioning (v45): pos stored as {x: fraction of container width, y: px} */
+function widgetDefaultPos(W, heights, gridBottom){
+  const charY = gridBottom + 34;
+  const sqY = charY + heights.char + 16;
+  return { char:{ x:0, y:charY }, notif:{ x:0, y:sqY },
+           cal:{ x:(W / 2 + 8) / W, y:sqY } };
+}
+function clampWidgetPos(pos, W, w){
+  return { x: Math.min(Math.max(pos.x, 0), Math.max(0, (W - w) / W)),
+           y: Math.max(0, pos.y) };
+}
+function snapWidgetPos(px, py, W, w){
+  const cands = [0, W - w, (W - w) / 2, W / 2 + 8, W / 2 - 8 - w];
+  let x = px;
+  for (const c of cands) if (Math.abs(px - c) < 20){ x = c; break; }
+  x = Math.min(Math.max(x, 0), Math.max(0, W - w));
+  return { x: x / W, y: Math.max(0, Math.round(py / 8) * 8) };
+}
+function layoutWidgets(){
+  const wg = $('#desktop-widgets'); if (!wg) return;
+  const W = wg.clientWidth || 350;
+  const els = {};
+  wg.querySelectorAll('[data-widget]').forEach(el => els[el.dataset.widget] = el);
+  const heights = {}; const widths = {};
+  for (const k in els){ heights[k] = els[k].offsetHeight; widths[k] = els[k].offsetWidth; }
+  const grid = $('#desktop-grid');
+  const gridBottom = grid ? grid.offsetHeight : 200;
+  const def = widgetDefaultPos(W, heights, gridBottom);
+  const saved = state.layout.widgetPos || {};
+  let bottom = 0;
+  for (const k in els){
+    const pos = clampWidgetPos(saved[k] || def[k], W, widths[k]);
+    els[k].style.left = (pos.x * W) + 'px';
+    els[k].style.top = pos.y + 'px';
+    bottom = Math.max(bottom, pos.y + heights[k]);
+  }
+  wg.style.height = (bottom + 12) + 'px';
+  if (grid) grid.style.marginBottom = Math.max(0, bottom - gridBottom + 12) + 'px';
 }
 function renderDesktop(){
   $('#wallpaper').style.backgroundImage = state.wallpaper
@@ -511,21 +548,77 @@ function renderDesktop(){
     $('#desktop').insertBefore(wg, $('#dock'));
   }
   wg.innerHTML = desktopWidgetsHtml();
+  layoutWidgets();
+  let rst = $('#widget-reset');
+  if (!rst){
+    rst = document.createElement('button'); rst.id = 'widget-reset';
+    rst.textContent = '组件复位';
+    rst.addEventListener('click', () => {
+      state.layout.widgetPos = null; save(); renderDesktop(); toast('小组件已恢复默认位置');
+    });
+    $('#desktop').appendChild(rst);
+  }
+  rst.hidden = !ui.editing;
   $('#dock').innerHTML = state.layout.dock.map(iconHtml).join('');
   document.body.classList.toggle('editing', ui.editing);
   $('#edit-done').hidden = !ui.editing;
 }
-/* long-press to edit, drag to reorder (pointer events; dock capped at 4) */
+/* long-press to edit; drag icons to reorder, drag widgets freely (v45) */
 (function desktopGestures(){
   let pressTimer = null, dragEl = null, startX = 0, startY = 0, moved = false;
+  let wgDrag = null; // {el, key, dx, dy, baseLeft, baseTop, active}
+  function beginWidgetDrag(el, e){
+    const wg = $('#desktop-widgets');
+    wgDrag = { el, key: el.dataset.widget, active:false,
+      startLeft: parseFloat(el.style.left) || 0,
+      startTop: parseFloat(el.style.top) || 0, W: wg.clientWidth };
+    el.classList.add('wg-dragging');
+    $('#desktop').style.overflowY = 'hidden';
+  }
+  function endWidgetDrag(saveIt){
+    if (!wgDrag) return;
+    const { el, key, W } = wgDrag;
+    el.classList.remove('wg-dragging');
+    el.style.transform = '';
+    $('#desktop').style.overflowY = '';
+    if (saveIt && wgDrag.active){
+      const px = (parseFloat(el.style.left) || 0);
+      const py = (parseFloat(el.style.top) || 0);
+      if (!state.layout.widgetPos) state.layout.widgetPos = {};
+      state.layout.widgetPos[key] = snapWidgetPos(px, py, W, el.offsetWidth);
+      save();
+    }
+    wgDrag = null;
+    renderDesktop();
+  }
   document.addEventListener('pointerdown', e => {
-    const icon = e.target.closest('#desktop .app-icon'); if (!icon) return;
+    if (!$('#app-window').hidden) return;
+    const icon = e.target.closest('#desktop .app-icon');
+    const wgEl = !icon && e.target.closest ? e.target.closest('#desktop .wg') : null;
+    if (!icon && !wgEl) return;
     startX = e.clientX; startY = e.clientY; moved = false;
-    pressTimer = setTimeout(() => { if (!moved){ ui.editing = true; renderDesktop(); } }, 480);
-    if (ui.editing) dragEl = icon;
+    if (wgEl && ui.editing){ beginWidgetDrag(wgEl, e); return; }
+    pressTimer = setTimeout(() => {
+      if (moved) return;
+      ui.editing = true; renderDesktop();
+      if (wgEl){
+        const fresh = document.querySelector('[data-widget="' + wgEl.dataset.widget + '"]');
+        if (fresh) beginWidgetDrag(fresh, e);
+      }
+    }, 480);
+    if (icon && ui.editing) dragEl = icon;
   });
   document.addEventListener('pointermove', e => {
-    if (Math.abs(e.clientX-startX) + Math.abs(e.clientY-startY) > 8){ moved = true; clearTimeout(pressTimer); }
+    if (Math.abs(e.clientX-startX) + Math.abs(e.clientY-startY) > 8){
+      moved = true; clearTimeout(pressTimer);
+    }
+    if (wgDrag){
+      wgDrag.active = true;
+      const dx = e.clientX - startX, dy = e.clientY - startY;
+      wgDrag.el.style.left = (wgDrag.startLeft + dx) + 'px';
+      wgDrag.el.style.top = Math.max(0, wgDrag.startTop + dy) + 'px';
+      return;
+    }
     if (dragEl && ui.editing){
       dragEl.style.transform = 'translate(' + (e.clientX-startX) + 'px,' + (e.clientY-startY) + 'px) scale(1.12)';
       dragEl.style.zIndex = 9; dragEl.style.position = 'relative'; dragEl.style.pointerEvents = 'none';
@@ -533,6 +626,7 @@ function renderDesktop(){
   });
   document.addEventListener('pointerup', e => {
     clearTimeout(pressTimer);
+    if (wgDrag){ const wasActive = wgDrag.active; endWidgetDrag(true); if (wasActive) return; }
     const icon = e.target.closest('#desktop .app-icon');
     if (dragEl && ui.editing && moved){
       const app = dragEl.dataset.app;
@@ -548,6 +642,7 @@ function renderDesktop(){
     if (wgEl && !moved && !ui.editing)
       openApp(wgEl.dataset.widgetApp, wgEl.dataset.widgetPage || undefined);
   });
+  document.addEventListener('pointercancel', () => { clearTimeout(pressTimer); endWidgetDrag(false); dragEl = null; });
   $('#edit-done').addEventListener('click', () => { ui.editing = false; renderDesktop(); });
 })();
 function moveIcon(app, targetApp, toDock){
@@ -1008,7 +1103,8 @@ PAGES.settings = {
       (state.customIcons[app]
         ? '<span data-act="icon-reset-one" data-arg="' + app + '" style="color:var(--accent);padding:8px">恢复</span>' : '') +
       '<span class="chev">›</span></button>').join('') + '</div>' +
-    '<button class="btn secondary" data-act="icons-reset-all">全部恢复默认图标</button></div>';
+    '<button class="btn secondary" data-act="icons-reset-all">全部恢复默认图标</button>' +
+    '<button class="btn secondary" style="margin-top:10px" data-act="widgets-reset">小组件恢复默认位置</button></div>';
   },
   wallpaper(){
     return navbar('壁纸') + '<div class="scroll">' +
@@ -6009,6 +6105,7 @@ const ACTIONS = {
   'icons-reset-all': () => confirmSheet('恢复默认图标', '将清除全部自定义图标图片，回到默认套装。', '全部恢复', () => {
     state.customIcons = {}; save(); render(); renderDesktop();
   }),
+  'widgets-reset': () => { state.layout.widgetPos = null; save(); renderDesktop(); toast('小组件已恢复默认位置'); },
   'set-api': () => push('api'),
   'set-backup': () => push('backup'),
   'wallet-init': () => {
