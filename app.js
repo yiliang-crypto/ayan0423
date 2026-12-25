@@ -523,13 +523,21 @@ function normalizeDesktopOrder(order, desktop, dock){
 }
 function ensureDesktopOrder(){
   const L = state.layout;
+  L.dock = dedupeIds(L.dock).filter(a => APPS[a]).slice(0, 4);
   L.desktopOrder = normalizeDesktopOrder(L.desktopOrder, L.desktop, L.dock);
   L.desktop = L.desktopOrder.filter(id => APPS[id]);
   delete L.widgetPos;
   return L.desktopOrder;
 }
 /* DESK_PURE_START */
+function dedupeIds(ids){
+  const seen = new Set(), out = [];
+  for (const id of (ids || []))
+    if (id && !seen.has(id)){ seen.add(id); out.push(id); }
+  return out;
+}
 function reorderInsert(order, dragId, targetId, after){
+  order = dedupeIds(order);
   if (dragId === targetId) return order.slice();
   const out = order.filter(id => id !== dragId);
   let idx = out.indexOf(targetId);
@@ -609,7 +617,19 @@ function fitDesktop(){
   desk.classList.toggle('desk-compact', fit.rowH < 76);
   if (!fit.scrollable) desk.scrollTop = 0;
 }
+/* drag residue: fixed clones appended to body / placeholders in grid.
+   Any render outside an active drag removes them, so orphaned copies
+   (second finger, interrupted landing) can never accumulate (v51). */
+function cleanupDragResidue(){
+  document.querySelectorAll('body > .desk-dragging').forEach(el => el.remove());
+  document.querySelectorAll('#desktop-grid .desk-placeholder').forEach(el => el.remove());
+}
 function renderDesktop(){
+  /* an active drag owns its node (moved to body) + placeholder in grid;
+     rebuilding the grid now would spawn a second copy of the dragged
+     item. Defer: finishDrag re-renders when the landing completes. */
+  if (ui.deskDragActive){ ui.deskRenderQueued = true; return; }
+  cleanupDragResidue();
   $('#wallpaper').style.backgroundImage = state.wallpaper
     ? 'url(' + state.wallpaper + ')' : '';
   const order = ensureDesktopOrder();
@@ -634,7 +654,7 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
 /* long-press to edit; drag icons/widgets, others make way live (v46) */
 (function desktopGestures(){
   let pressTimer = null, startX = 0, startY = 0, moved = false;
-  let drag = null; // {el,id,fromDock,active,grabDX,grabDY,placeholder,downTarget}
+  let drag = null; // {el,id,fromDock,active,grabDX,grabDY,placeholder,downTarget,pointerId}
   const grid = () => $('#desktop-grid');
   function findItem(id){
     return document.querySelector('#desktop-grid [data-desk-id="' + id + '"]');
@@ -645,8 +665,10 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
       grabDY: startY - el.getBoundingClientRect().top };
   }
   function activateDrag(e){
+    cleanupDragResidue(); /* no stale clone may survive into a new drag */
     const el = drag.el, r = el.getBoundingClientRect();
     drag.active = true;
+    ui.deskDragActive = true;
     if (!drag.fromDock){
       const ph = document.createElement('div');
       ph.className = 'desk-placeholder' +
@@ -779,8 +801,8 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
       } else if (d.placeholder){
         landRect = d.placeholder.getBoundingClientRect();
         apply = () => {
-          const ids = [...grid().children].map(k =>
-            k === d.placeholder ? d.id : k.dataset.deskId).filter(Boolean);
+          const ids = dedupeIds([...grid().children].map(k =>
+            k === d.placeholder ? d.id : k.dataset.deskId).filter(Boolean));
           state.layout.desktopOrder = ids;
           ensureDesktopOrder();
         };
@@ -788,11 +810,21 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     } else if (d.placeholder){
       landRect = d.placeholder.getBoundingClientRect(); /* cancelled: slide home */
     }
+    let doneFired = false;
     const done = () => {
-      if (apply){ apply(); save(); }
-      if (d.el.parentNode === document.body) d.el.remove();
-      renderDesktop();
+      if (doneFired) return; doneFired = true;
+      try { if (apply){ apply(); save(); } } catch(err){}
+      d.el.remove();
+      if (d.placeholder) d.placeholder.remove();
+      ui.deskDragActive = false;
+      ui.deskRenderQueued = false;
+      renderDesktop(); /* full rebuild + residue sweep: exactly one copy */
     };
+    /* watchdog: whatever happens above, the clone and the render lock
+       must not survive — a stuck deskDragActive would freeze the desktop */
+    setTimeout(() => { if (!doneFired){ d.el.remove();
+      if (d.placeholder) d.placeholder.remove();
+      ui.deskDragActive = false; renderDesktop(); } }, 700);
     if (d.active && landRect && d.el.animate){
       const r = d.el.getBoundingClientRect();
       const dx = landRect.left + (landRect.width - r.width) / 2 - r.left;
@@ -806,23 +838,27 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
   }
   document.addEventListener('pointerdown', e => {
     if (!$('#app-window').hidden) return;
+    /* a second finger (or a press during landing) must not overwrite the
+       drag reference — that orphaned the first fixed clone on body (v51) */
+    if (drag || ui.deskDragActive) return;
     const item = e.target.closest ? e.target.closest('#desktop-grid > [data-desk-id]') : null;
     const dockIcon = !item && e.target.closest ? e.target.closest('#dock .app-icon') : null;
     if (!item && !dockIcon) return;
     startX = e.clientX; startY = e.clientY; moved = false;
     const id = item ? item.dataset.deskId : dockIcon.dataset.app;
     const downTarget = e.target;
-    if (ui.editing){ beginDrag(item || dockIcon, id, !!dockIcon); drag.downTarget = downTarget; return; }
+    if (ui.editing){ beginDrag(item || dockIcon, id, !!dockIcon); drag.downTarget = downTarget; drag.pointerId = e.pointerId; return; }
     pressTimer = setTimeout(() => {
       if (moved) return;
       ui.editing = true; renderDesktop();
       const fresh = item ? findItem(id) :
         document.querySelector('#dock [data-app="' + id + '"]');
-      if (fresh){ beginDrag(fresh, id, !!dockIcon); drag.downTarget = downTarget; }
+      if (fresh){ beginDrag(fresh, id, !!dockIcon); drag.downTarget = downTarget; drag.pointerId = e.pointerId; }
     }, 480);
-    drag = { pending:true, id, fromDock:!!dockIcon, downTarget, el:item || dockIcon, active:false };
+    drag = { pending:true, id, fromDock:!!dockIcon, downTarget, el:item || dockIcon, active:false, pointerId:e.pointerId };
   });
   document.addEventListener('pointermove', e => {
+    if (drag && drag.pointerId != null && e.pointerId !== drag.pointerId) return;
     if (Math.abs(e.clientX-startX) + Math.abs(e.clientY-startY) > 8){
       moved = true; clearTimeout(pressTimer);
     }
@@ -842,6 +878,7 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     });
   });
   document.addEventListener('pointerup', e => {
+    if (drag && drag.pointerId != null && e.pointerId !== drag.pointerId) return;
     clearTimeout(pressTimer);
     if (drag && !drag.pending && drag.active){ finishDrag(e, false); return; }
     const wasEditing = ui.editing;
@@ -855,9 +892,15 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     if (APPS[d.id]) openApp(d.id);
   });
   document.addEventListener('pointercancel', e => {
+    if (drag && drag.pointerId != null && e.pointerId !== drag.pointerId) return;
     clearTimeout(pressTimer);
     if (drag && !drag.pending && drag.active) finishDrag(e, true);
-    drag = null;
+    else drag = null;
+  });
+  /* backgrounding mid-drag: cancel cleanly, never leave a fixed clone */
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && drag && !drag.pending && drag.active)
+      finishDrag({ clientX:drag.lastX || startX, clientY:drag.lastY || startY }, true);
   });
   $('#edit-done').addEventListener('click', () => { ui.editing = false; renderDesktop(); });
 })();
@@ -873,6 +916,7 @@ function moveIcon(app, targetId, toDock, after){
   if (toDock){
     const idx = targetId ? L.dock.indexOf(targetId) : -1;
     if (idx >= 0) L.dock.splice(idx, 0, app); else L.dock.push(app);
+    L.dock = dedupeIds(L.dock);
   } else {
     L.desktopOrder = reorderInsert(L.desktopOrder, app, targetId, !!after);
   }
