@@ -1236,7 +1236,15 @@ body.app-open #desktop{visibility:hidden}
 .mall-form-sheet{position:absolute;inset:0}
 
 /* ---------- desktop widgets v44 / unified grid v46 ---------- */
-#desktop{overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+#desktop{overflow:hidden;overscroll-behavior:none;touch-action:manipulation}
+#desktop.desk-scrollable{overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+#desktop.desk-compact .wg-char{padding:10px 16px 8px}
+#desktop.desk-compact .wg-char .avatar.wg-avatar{width:52px;height:52px;font-size:22px}
+#desktop.desk-compact .wg-char-name{font-size:18px}
+#desktop.desk-compact .wg-kv{font-size:13px;margin-top:1px}
+#desktop.desk-compact .wg-os{font-size:13.5px;padding:6px 12px;margin-top:6px}
+#desktop.desk-compact .wg-notif,#desktop.desk-compact .wg-cal{padding:10px 14px 8px}
+#desktop.desk-compact .app-icon .glyph{width:52px;height:52px}
 #desktop::-webkit-scrollbar{display:none}
 #dock{position:fixed;z-index:4}
 #edit-done{position:fixed;z-index:5}

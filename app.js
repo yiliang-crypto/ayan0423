@@ -540,11 +540,15 @@ function reorderInsert(order, dragId, targetId, after){
 /* rects: [{id,left,top,right,bottom}] in DOM order, placeholder excluded.
    Geometry-based (not elementFromPoint) so the grid top padding, row gaps
    and blank areas are valid drop zones. targetId null = append at end. */
-function dropTargetForPoint(rects, x, y){
+function dropTargetForPoint(rects, x, y, dragTopY){
   if (!rects.length) return { targetId:null, after:true };
   const first = rects[0];
   const topZone = first.top + Math.min(28, (first.bottom - first.top) * .34);
-  if (y <= topZone) return { targetId:first.id, after:false };
+  /* tall widgets: judge the top by the dragged element's top edge, not the
+     finger — grabbing the lower half of the 4x2 char widget keeps the
+     pointer well below the top zone even when the widget is at the top */
+  if (y <= topZone || (dragTopY != null && dragTopY <= first.top + 28))
+    return { targetId:first.id, after:false };
   const last = rects[rects.length - 1];
   if (y >= last.bottom) return { targetId:null, after:true };
   let best = null, bd = Infinity;
@@ -561,11 +565,35 @@ function dropTargetForPoint(rects, x, y){
   else after = x > (best.left + best.right) / 2;
   return { targetId:best.id, after };
 }
+/* desktop fits one screen: shrink row height before allowing scroll.
+   avail = px for grid, rows = grid row count. */
+function deskFit(avail, rows){
+  const gap = 18, base = 88, min = 54;
+  if (!rows || avail <= 0) return { rowH:base, scrollable:false };
+  const need = rows * base + (rows - 1) * gap;
+  if (need <= avail) return { rowH:base, scrollable:false };
+  const rowH = Math.floor((avail - (rows - 1) * gap) / rows);
+  if (rowH >= min) return { rowH, scrollable:false };
+  return { rowH:min, scrollable:true };
+}
 /* DESK_PURE_END */
 function resetDesktopOrder(){
   state.layout.desktopOrder = defaultDesktopOrder(state.layout.desktop);
   ensureDesktopOrder(); save(); renderDesktop();
   toast('小组件已恢复默认顺序');
+}
+function fitDesktop(){
+  const desk = $('#desktop'), gridEl = $('#desktop-grid');
+  if (!desk || !gridEl) return;
+  gridEl.style.gridAutoRows = '88px';
+  const cs = getComputedStyle(desk);
+  const avail = desk.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const rows = Math.max(1, Math.round((gridEl.scrollHeight + 18) / 106));
+  const fit = deskFit(avail, rows);
+  gridEl.style.gridAutoRows = fit.rowH + 'px';
+  desk.classList.toggle('desk-scrollable', fit.scrollable);
+  desk.classList.toggle('desk-compact', fit.rowH < 76);
+  if (!fit.scrollable) desk.scrollTop = 0;
 }
 function renderDesktop(){
   $('#wallpaper').style.backgroundImage = state.wallpaper
@@ -586,7 +614,9 @@ function renderDesktop(){
   $('#dock').innerHTML = state.layout.dock.map(iconHtml).join('');
   document.body.classList.toggle('editing', ui.editing);
   $('#edit-done').hidden = !ui.editing;
+  fitDesktop();
 }
+addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); });
 /* long-press to edit; drag icons/widgets, others make way live (v46) */
 (function desktopGestures(){
   let pressTimer = null, startX = 0, startY = 0, moved = false;
@@ -621,7 +651,9 @@ function renderDesktop(){
        recomputed after each scroll step so the target is not lost */
     drag.scrollTimer = setInterval(() => {
       if (!drag || !drag.active) return;
-      const desk = $('#desktop'); let dy = 0;
+      const desk = $('#desktop');
+      if (!desk.classList.contains('desk-scrollable')) return;
+      let dy = 0;
       if (drag.lastY > innerHeight - 150) dy = 10;
       else if (drag.lastY < 90) dy = -10;
       if (!dy) return;
@@ -659,7 +691,7 @@ function renderDesktop(){
   function updatePlaceholder(e){
     const ph = drag.placeholder; if (!ph) return;
     const rects = gridRects(ph);
-    const drop = dropTargetForPoint(rects, e.clientX, e.clientY);
+    const drop = dropTargetForPoint(rects, e.clientX, e.clientY, e.clientY - drag.grabDY);
     let ref = null;
     if (drop.targetId){
       const t = rects.find(r => r.id === drop.targetId).el;
@@ -683,7 +715,7 @@ function renderDesktop(){
             under.closest('#dock .app-icon') : null;
           moveIcon(d.id, t ? t.dataset.app : null, true);
         } else {
-          const drop = dropTargetForPoint(gridRects(null), e.clientX, e.clientY);
+          const drop = dropTargetForPoint(gridRects(null), e.clientX, e.clientY, e.clientY - d.grabDY);
           moveIcon(d.id, drop.targetId, false, drop.after);
         }
       } else if (inDock && APPS[d.id]){
