@@ -576,6 +576,16 @@ function deskFit(avail, rows){
   if (rowH >= min) return { rowH, scrollable:false };
   return { rowH:min, scrollable:true };
 }
+/* hysteresis: a new placeholder target must be dwelt on ~70ms or the
+   pointer must travel >=24px from where the candidate first appeared,
+   so small jitter never flip-flops the order. Pure for tests. */
+function hysteresisGate(prev, key, now, x, y){
+  if (!prev || prev.key !== key)
+    return { fire:false, next:{ key, since:now, x, y } };
+  const dx = x - prev.x, dy = y - prev.y;
+  const fire = now - prev.since >= 70 || dx*dx + dy*dy >= 24*24;
+  return { fire, next:prev };
+}
 /* DESK_PURE_END */
 function resetDesktopOrder(){
   state.layout.desktopOrder = defaultDesktopOrder(state.layout.desktop);
@@ -646,6 +656,9 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     el.classList.add('desk-dragging');
     document.body.appendChild(el);
     drag.lastX = e.clientX; drag.lastY = e.clientY;
+    drag.gate = null; drag.gateTimer = null; drag.rafId = null;
+    drag.layoutRects = gridRects(drag.placeholder);
+    drag.scrollAtCache = $('#desktop').scrollTop;
     moveDragEl(e);
     /* holding the finger at an edge keeps scrolling; placeholder is
        recomputed after each scroll step so the target is not lost */
@@ -659,8 +672,10 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
       if (!dy) return;
       const before = desk.scrollTop;
       desk.scrollTop += dy;
-      if (desk.scrollTop !== before)
-        updatePlaceholder({ clientX:drag.lastX, clientY:drag.lastY });
+      if (desk.scrollTop !== before){
+        drag.layoutRects = null;
+        updatePlaceholder({ clientX:drag.lastX, clientY:drag.lastY }, true);
+      }
     }, 50);
   }
   function moveDragEl(e){
@@ -669,16 +684,21 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
   }
   function flipMove(ph, ref){
     const kids = [...grid().children];
-    const rects = new Map(kids.map(k => [k, k.getBoundingClientRect()]));
+    const visual = new Map(kids.map(k => [k, k.getBoundingClientRect()]));
+    kids.forEach(k => { if (k.getAnimations) k.getAnimations().forEach(a => a.cancel()); });
     if (ref) ref.before(ph); else grid().appendChild(ph);
+    /* cache final layout rects BEFORE starting FLIP animations, so drop
+       judgement never reads mid-animation positions (the jitter source) */
+    drag.layoutRects = gridRects(ph);
+    drag.scrollAtCache = $('#desktop').scrollTop;
     for (const k of grid().children){
       if (k === ph || !k.animate) continue;
-      const a = rects.get(k); if (!a) continue;
+      const a = visual.get(k); if (!a) continue;
       const b = k.getBoundingClientRect();
       const dx = a.left - b.left, dy = a.top - b.top;
       if (dx || dy) k.animate(
         [{ transform:'translate(' + dx + 'px,' + dy + 'px)' }, { transform:'none' }],
-        { duration:220, easing:'cubic-bezier(.32,.72,.24,1)' });
+        { duration:230, easing:'cubic-bezier(.32,.72,.24,1)' });
     }
   }
   function gridRects(exclude){
@@ -688,9 +708,15 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
         return { id:k.dataset.deskId, el:k,
           left:r.left, top:r.top, right:r.right, bottom:r.bottom }; });
   }
-  function updatePlaceholder(e){
+  function updatePlaceholder(e, force){
     const ph = drag.placeholder; if (!ph) return;
-    const rects = gridRects(ph);
+    if (!drag.layoutRects || drag.scrollAtCache !== $('#desktop').scrollTop){
+      [...grid().children].forEach(k => {
+        if (k.getAnimations) k.getAnimations().forEach(a => a.cancel()); });
+      drag.layoutRects = gridRects(ph);
+      drag.scrollAtCache = $('#desktop').scrollTop;
+    }
+    const rects = drag.layoutRects;
     const drop = dropTargetForPoint(rects, e.clientX, e.clientY, e.clientY - drag.grabDY);
     let ref = null;
     if (drop.targetId){
@@ -698,14 +724,36 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
       ref = drop.after ? t.nextElementSibling : t;
       if (ref === ph) ref = ph.nextElementSibling;
     }
-    if (ph.nextElementSibling === ref) return;
-    if (!ref && ph === grid().lastElementChild) return;
+    const already = ref ? ph.nextElementSibling === ref
+      : ph === grid().lastElementChild;
+    if (already){ drag.gate = null; return; }
+    const key = (drop.targetId || 'END') + (drop.after ? ':a' : ':b');
+    if (!force){
+      const g = hysteresisGate(drag.gate, key, performance.now(), e.clientX, e.clientY);
+      drag.gate = g.next;
+      if (!g.fire){
+        clearTimeout(drag.gateTimer);
+        drag.gateTimer = setTimeout(() => {
+          if (drag && drag.active)
+            updatePlaceholder({ clientX:drag.lastX, clientY:drag.lastY });
+        }, 75);
+        return;
+      }
+    }
+    drag.gate = null;
+    clearTimeout(drag.gateTimer);
     flipMove(ph, ref);
   }
   function finishDrag(e, cancelled){
     if (!drag) return;
     const d = drag; drag = null;
     if (d.scrollTimer) clearInterval(d.scrollTimer);
+    clearTimeout(d.gateTimer);
+    if (d.rafId) cancelAnimationFrame(d.rafId);
+    /* settle any running make-way animations so the landing target is final */
+    [...grid().children].forEach(k => {
+      if (k.getAnimations) k.getAnimations().forEach(a => a.finish()); });
+    let landRect = null, apply = null;
     if (d.active && !cancelled){
       const under = document.elementFromPoint(e.clientX, e.clientY);
       const inDock = !!(under && under.closest && under.closest('#dock'));
@@ -713,23 +761,44 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
         if (inDock){
           const t = under && under.closest ?
             under.closest('#dock .app-icon') : null;
-          moveIcon(d.id, t ? t.dataset.app : null, true);
+          landRect = (t || $('#dock')).getBoundingClientRect();
+          apply = () => moveIcon(d.id, t ? t.dataset.app : null, true);
         } else {
           const drop = dropTargetForPoint(gridRects(null), e.clientX, e.clientY, e.clientY - d.grabDY);
-          moveIcon(d.id, drop.targetId, false, drop.after);
+          apply = () => moveIcon(d.id, drop.targetId, false, drop.after);
+          const t = drop.targetId ? findItem(drop.targetId) : null;
+          landRect = t ? t.getBoundingClientRect() : null;
         }
       } else if (inDock && APPS[d.id]){
-        moveIcon(d.id, null, true);
+        landRect = $('#dock').getBoundingClientRect();
+        apply = () => moveIcon(d.id, null, true);
       } else if (d.placeholder){
-        const ids = [...grid().children].map(k =>
-          k === d.placeholder ? d.id : k.dataset.deskId).filter(Boolean);
-        state.layout.desktopOrder = ids;
-        ensureDesktopOrder();
+        landRect = d.placeholder.getBoundingClientRect();
+        apply = () => {
+          const ids = [...grid().children].map(k =>
+            k === d.placeholder ? d.id : k.dataset.deskId).filter(Boolean);
+          state.layout.desktopOrder = ids;
+          ensureDesktopOrder();
+        };
       }
-      save();
+    } else if (d.placeholder){
+      landRect = d.placeholder.getBoundingClientRect(); /* cancelled: slide home */
     }
-    if (d.el.parentNode === document.body) d.el.remove();
-    renderDesktop();
+    const done = () => {
+      if (apply){ apply(); save(); }
+      if (d.el.parentNode === document.body) d.el.remove();
+      renderDesktop();
+    };
+    if (d.active && landRect && d.el.animate){
+      const r = d.el.getBoundingClientRect();
+      const dx = landRect.left + (landRect.width - r.width) / 2 - r.left;
+      const dy = landRect.top + (landRect.height - r.height) / 2 - r.top;
+      const anim = d.el.animate(
+        [{ transform:'translate(0,0) scale(1.04)' },
+         { transform:'translate(' + dx + 'px,' + dy + 'px) scale(1)' }],
+        { duration:200, easing:'cubic-bezier(.32,.72,.24,1)', fill:'forwards' });
+      anim.onfinish = done; anim.oncancel = done;
+    } else done();
   }
   document.addEventListener('pointerdown', e => {
     if (!$('#app-window').hidden) return;
@@ -759,8 +828,14 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
       activateDrag(e);
     }
     drag.lastX = e.clientX; drag.lastY = e.clientY;
-    moveDragEl(e);
-    updatePlaceholder(e);
+    if (drag.rafId) return;
+    const ev = { clientX:e.clientX, clientY:e.clientY };
+    drag.rafId = requestAnimationFrame(() => {
+      if (!drag || !drag.active) return;
+      drag.rafId = null;
+      moveDragEl({ clientX:drag.lastX, clientY:drag.lastY });
+      updatePlaceholder({ clientX:drag.lastX, clientY:drag.lastY });
+    });
   });
   document.addEventListener('pointerup', e => {
     clearTimeout(pressTimer);
