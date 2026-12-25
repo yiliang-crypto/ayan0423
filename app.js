@@ -5149,13 +5149,84 @@ function productImages(prod){
   if (prod.images && prod.images.length) return prod.images;
   return prod.image ? [prod.image] : [];
 }
-function mallVisual(prod, big, imgOverride){
+
+/* 生成拼图 sprite：mall-sheet.webp 3x4、food-sheet.webp 4x4（仓库根目录）。
+   按容器宽高比 ar 做 cover 定位，格子居中裁切不拉伸、不露邻格。 */
+const SHEETS = {
+  mall: { src: 'mall-sheet.webp', cols: 3, rows: 4, w: 1080, h: 1349 },
+  food: { src: 'food-sheet.webp', cols: 4, rows: 4, w: 1080, h: 1080 }
+};
+function sheetStyle(kind, idx, ar){
+  const sh = SHEETS[kind];
+  const col = idx % sh.cols, row = Math.floor(idx / sh.cols) % sh.rows;
+  const cellW = sh.w / sh.cols, cellH = sh.h / sh.rows;
+  const scale = Math.max(ar / cellW, 1 / cellH); /* 容器高记为 1、宽为 ar */
+  const sizeW = sh.w * scale / ar * 100, sizeH = sh.h * scale * 100;
+  const offX = ar / 2 - (col + .5) * cellW * scale;
+  const offY = .5 - (row + .5) * cellH * scale;
+  const posX = (ar - sh.w * scale) ? offX / (ar - sh.w * scale) * 100 : 0;
+  const posY = (1 - sh.h * scale) ? offY / (1 - sh.h * scale) * 100 : 0;
+  return 'background-image:url(' + sh.src + ');background-size:' +
+    sizeW.toFixed(2) + '% ' + sizeH.toFixed(2) + '%;background-position:' +
+    posX.toFixed(2) + '% ' + posY.toFixed(2) + '%';
+}
+function sheetHtml(kind, idx, cls, ar){
+  return '<div class="' + cls + ' sheet-img" style="' + sheetStyle(kind, idx, ar || 1) + '"></div>';
+}
+/* MALL 无图商品：先按名字关键词对格，再按分类给代表图，不露 emoji */
+const MALL_KEY_CELLS = [
+  [/围巾|帽子|手套|毛衣|外套|衣服|裙|鞋/, 0], [/相机|镜头|胶片/, 1],
+  [/蜡烛|香薰|香水/, 2], [/保温杯|水杯|杯子|马克杯|水壶/, 3],
+  [/手账|笔记本|本子|书|日记|贴纸/, 4], [/耳机|耳塞/, 5],
+  [/巧克力|糖果|饼干|零食/, 6], [/托特|包包|手提包|背包|帆布包/, 7],
+  [/台灯|灯具|夜灯/, 8], [/鲜花|花束|玫瑰|郁金香/, 9],
+  [/音箱|喇叭|音响/, 10], [/蜂蜜|柚子茶|茶叶|茶包|咖啡豆/, 11]
+];
+const MALL_CAT_CELLS = { '生活': 3, '服饰': 0, '数码': 5, '礼物': 9, '食品': 6 };
+function mallCell(prod){
+  if (prod.img != null) return prod.img;
+  const name = prod.name || '';
+  for (const [re, idx] of MALL_KEY_CELLS) if (re.test(name)) return idx;
+  return MALL_CAT_CELLS[prod.cat] != null ? MALL_CAT_CELLS[prod.cat] : 7;
+}
+/* 饭点世界餐品：按名字关键词对格，匹配不到按店铺分类兜底，绝不露 emoji。
+   格序：0汤 1拌饭 2面 3饺 4寿司 5味噌 6炸鸡 7拿铁 8蛋糕 9可颂
+        10汉堡 11薯条 12气泡水 13沙拉 14意面 15茶 */
+const FOOD_KEY_CELLS = [
+  [/味噌|大酱汤/, 5], [/寿司|刺身|生鱼|三文鱼|金枪鱼/, 4],
+  [/意面|意粉|披萨|通心粉|千层面/, 14], [/薯条|薯角|薯饼|薯格/, 11],
+  [/汉堡|牛肉堡|鸡肉堡/, 10], [/饺|馄饨|云吞|包子|小笼|烧麦|生煎/, 3],
+  [/拿铁|咖啡|美式|卡布奇诺|摩卡|浓缩/, 7],
+  [/蛋糕|甜点|布丁|冰淇淋|雪糕|提拉米苏|马卡龙|派|慕斯|舒芙蕾/, 8],
+  [/可颂|面包|吐司|贝果|三明治|葱饼|煎饼|华夫|松饼|饼/, 9],
+  [/沙拉|凉拌|生菜|黄瓜|蔬菜|时蔬|泡菜/, 13],
+  [/气泡水|汽水|可乐|果汁|柠檬水|苏打|啤酒|饮料|奶昔|冰茶/, 12],
+  [/奶茶|抹茶|红茶|绿茶|乌龙|花茶|茶/, 15],
+  [/拉面|乌冬|荞麦|冷面|拌面|汤面|面条|米粉|河粉|粉丝|面/, 2],
+  [/拌饭|盖饭|炒饭|烤肉饭|石锅饭|丼|饭团|饭/, 1],
+  [/炸鸡|烤鸡|鸡翅|鸡排|鸡肉|鸭|牛排|烤肉|烧烤|排骨|肉串|猪排|羊排|肉/, 6],
+  [/海鲜|大虾|螃蟹|龙虾|贝类|鱼/, 4],
+  [/汤|羹|火锅|炖|粥|锅/, 0]
+];
+const FOOD_CAT_CELLS = { '韩餐': 0, '中餐': 2, '日料': 4, '咖啡甜点': 7,
+  '快餐': 10, '西餐': 14, '东南亚': 2, '全部': 13 };
+function foodCell(item, shopCat){
+  if (item.img != null) return item.img;
+  const name = item.name || '';
+  for (const [re, idx] of FOOD_KEY_CELLS) if (re.test(name)) return idx;
+  if (item.menu && item.menu.length) return foodCell(item.menu[0], item.cat || shopCat);
+  if (FOOD_CAT_CELLS[item.cat || shopCat] != null) return FOOD_CAT_CELLS[item.cat || shopCat];
+  let h = 0; for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return [0, 1, 2, 13, 14][h % 5];
+}
+
+function mallVisual(prod, big, imgOverride, ar){
   const i = Math.max(0, allProducts().indexOf(prod));
   const img = imgOverride !== undefined ? imgOverride : productImages(prod)[0];
   if (img) return '<div class="mall-visual' + (big ? ' big' : '') + '">' +
     '<img class="mall-img" src="' + img + '" alt=""></div>';
-  return '<div class="mall-visual' + (big ? ' big' : '') + '" style="background:' + MALL_GRADS[i % MALL_GRADS.length] + '">' +
-    '<span class="mall-emoji">' + (prod.emoji || '🛍️') + '</span></div>';
+  return sheetHtml('mall', mallCell(prod),
+    'mall-visual' + (big ? ' big' : ''), ar || (big ? .87 : .82));
 }
 function mallHeader(title){
   return '<header class="mall-head"><button class="mall-back" data-act="back" aria-label="返回">‹</button>' +
@@ -5274,7 +5345,7 @@ PAGES.shop = {
     return '<div class="mall-page">' + mallHeader('CART') +
     '<div class="scroll mall-scroll">' +
     (lines.length ? lines.map(l =>
-      '<div class="mall-line">' + mallVisual(l.prod) +
+      '<div class="mall-line">' + mallVisual(l.prod, false, undefined, 1) +
       '<div class="mall-line-main"><div class="mall-name">' + esc(l.prod.name) + '</div>' +
       '<div class="mall-by">' + esc(l.spec || '') + '</div>' +
       '<div class="mall-price">' + money(l.prod.price * l.qty) + '</div></div>' +
@@ -5291,7 +5362,7 @@ PAGES.shop = {
 PAGES.shop.manage = () => {
   const customIds = new Set(state.customProducts.map(p => p.id));
   const rows = allProducts().map(p =>
-    '<div class="mall-line">' + mallVisual(p) +
+    '<div class="mall-line">' + mallVisual(p, false, undefined, 1) +
     '<div class="mall-line-main"><div class="mall-name">' + esc(p.name) +
     (customIds.has(p.id) ? ' <span class="mall-custom-tag">自定义</span>' : '') + '</div>' +
     '<div class="mall-by">' + esc(p.cat) + ' · ' + money(p.price) + '</div></div>' +
@@ -5304,7 +5375,7 @@ PAGES.shop.manage = () => {
     '<div class="mall-results" style="margin-top:20px">Products <span>' + allProducts().length + ' items</span></div>' +
     rows +
     (hidden.length ? '<div class="mall-results">已删除的默认商品</div>' + hidden.map(p =>
-      '<div class="mall-line dim">' + mallVisual(p) +
+      '<div class="mall-line dim">' + mallVisual(p, false, undefined, 1) +
       '<div class="mall-line-main"><div class="mall-name">' + esc(p.name) + '</div>' +
       '<div class="mall-by">' + money(p.price) + '</div></div>' +
       '<button class="mall-mini" data-act="product-restore" data-arg="' + p.id + '">恢复</button></div>').join('') : '') +
@@ -5319,7 +5390,7 @@ PAGES.shop.productEdit = p => {
   return '<div class="mall-page">' + mallHeader(prod ? 'EDIT' : 'NEW PRODUCT') +
   '<div class="scroll mall-scroll"><div class="mall-form">' +
     '<div class="mall-form-photo" data-act="product-image-pick">' +
-      (img ? '<img src="' + img + '" alt="">' : '<span>' + (d.emoji || '🛍️') + '</span>') +
+      (img ? '<img src="' + img + '" alt="">' : sheetHtml('mall', mallCell(d), 'mall-form-sheet', 1.15)) +
       '<div class="mall-form-photo-tip">点击添加商品图片（可多选）</div></div>' +
     (imgs.length ? '<div class="mall-thumbs">' + imgs.map((im, i) =>
       '<div class="mall-thumb"><img src="' + im + '" alt="">' +
@@ -5353,10 +5424,10 @@ function saveShopCopy(shop){
   state.hiddenShops = state.hiddenShops.filter(x => x !== copy.id);
   save();
 }
-function foodVisual(item, cls){
-  return item.image
-    ? '<img class="' + cls + ' food-img" src="' + item.image + '" alt="">'
-    : '<div class="' + cls + '">' + (item.emoji || '🍱') + '</div>';
+function foodVisual(item, cls, shopCat){
+  if (item.image) return '<img class="' + cls + ' food-img" src="' + item.image + '" alt="">';
+  const ar = cls.includes('food-dish') ? .84 : cls.includes('mall-form') ? 1.15 : 1;
+  return sheetHtml('food', foodCell(item, shopCat), cls, ar);
 }
 function foodCartTotal(){
   const s = allShops().find(x => x.id === ui.cartFood.shopId);
@@ -5419,7 +5490,7 @@ PAGES.food = {
         return '<div class="food-cell" data-act="dish-open" data-arg="' + s.id + ':' + m.id + '">' +
           '<div class="food-cell-name">' + esc(m.name) + '</div>' +
           '<div class="food-cell-price">' + money(m.price) + '</div>' +
-          foodVisual(m, 'food-cell-emoji') +
+          foodVisual(m, 'food-cell-emoji', s.cat) +
           (qty ? '<span class="food-qty-badge">' + qty + '</span>' : '') +
           '<button class="food-plus" data-act="food-add" data-arg="' + s.id + ':' + m.id + '" aria-label="加入餐车">＋</button></div>';
       }).join('') + '</div>' +
@@ -5437,7 +5508,7 @@ PAGES.food = {
     return '<div class="food-page"><div class="scroll food-scroll food-dish-scroll">' +
       '<div class="food-dish-hero"><button class="food-close" data-act="back" aria-label="返回">×</button>' +
         '<div class="food-dish-name">' + esc(m.name) + '<small>' + esc(s.name) + ' · 模拟餐品</small></div>' +
-        foodVisual(m, 'food-dish-emoji') + '</div>' +
+        foodVisual(m, 'food-dish-emoji', s.cat) + '</div>' +
       '<div class="food-dish-sheet">' +
         '<p class="food-dish-desc">' + esc(s.name) + '现做现送，预计 ' + s.eta +
           ' 分钟送达。口味与份量都可以按你的喜好调整，送达不等于已食用。</p>' +
@@ -5481,7 +5552,7 @@ PAGES.food = {
       '<div class="food-mode"><button class="' + (mode === 'delivery' ? 'on' : '') + '" data-act="food-mode" data-arg="delivery">DELIVERY 外卖</button>' +
       '<button class="' + (mode === 'pickup' ? 'on' : '') + '" data-act="food-mode" data-arg="pickup">DINE-IN 自取</button></div>' +
       (lines.length && s
-        ? lines.map(l => '<div class="food-line"><span class="food-line-emoji">' + l.item.emoji + '</span>' +
+        ? lines.map(l => '<div class="food-line">' + foodVisual(l.item, 'food-line-emoji', s.cat) +
             '<span class="grow"><div class="food-line-name">' + esc(l.item.name) + '</div>' +
             '<div class="food-line-opt">' + esc(l.opt || '标准') + '</div>' +
             '<div class="food-line-price">' + money((((ui.cartFood.prices || {})[l.key]) || l.item.price) * l.qty) + '</div></span>' +
@@ -5588,7 +5659,7 @@ PAGES.food.shopEdit = p => {
     '<div class="food-order-title">' + (shop ? 'EDIT SHOP' : 'NEW SHOP') + '</div><span style="width:44px"></span></div>' +
     '<div class="mall-form">' +
       '<div class="mall-form-photo" data-act="shop-image-pick">' +
-        (img ? '<img src="' + img + '" alt="">' : '<span>' + (d.emoji || '🍱') + '</span>') +
+        (img ? '<img src="' + img + '" alt="">' : foodVisual(d, 'mall-form-sheet')) +
         '<div class="mall-form-photo-tip">点击上传店铺照片</div></div>' +
       (img ? '<button class="mall-mini" data-act="shop-image-clear">移除照片，改用图样</button>' : '') +
       field('sf-name','店铺名称', d.name) +
@@ -5602,7 +5673,7 @@ PAGES.food.shopEdit = p => {
     '</div>' +
     (shop ? '<div class="food-opt-label" style="margin:26px 0 6px">餐品 MENU（' + shop.menu.length + '）</div>' +
       '<button class="food-pay" data-act="dish-new" data-arg="' + shop.id + '"><span>＋ ADD DISH 添加餐品</span><b>›</b></button>' +
-      shop.menu.map(m => '<div class="food-line">' + foodVisual(m, 'food-line-emoji') +
+      shop.menu.map(m => '<div class="food-line">' + foodVisual(m, 'food-line-emoji', shop.cat) +
         '<span class="grow"><div class="food-line-name">' + esc(m.name) + '</div>' +
         '<div class="food-line-opt">' + money(m.price) + (m.opts.length ? ' · ' + m.opts.map(esc).join(' / ') : '') + '</div></span>' +
         '<button class="mall-mini" data-act="dish-edit" data-arg="' + shop.id + ':' + m.id + '">编辑</button>' +
@@ -5620,7 +5691,7 @@ PAGES.food.dishEdit = p => {
     '<div class="food-order-title">' + (dish ? 'EDIT DISH' : 'NEW DISH') + '</div><span style="width:44px"></span></div>' +
     '<div class="mall-form">' +
       '<div class="mall-form-photo" data-act="dish-image-pick">' +
-        (img ? '<img src="' + img + '" alt="">' : '<span>' + (d.emoji || '🍽️') + '</span>') +
+        (img ? '<img src="' + img + '" alt="">' : foodVisual(d, 'mall-form-sheet', shop ? shop.cat : '')) +
         '<div class="mall-form-photo-tip">点击上传食物照片</div></div>' +
       (img ? '<button class="mall-mini" data-act="dish-image-clear">移除照片，改用图样</button>' : '') +
       field('df-name','餐品名称', d.name) +

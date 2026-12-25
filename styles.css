@@ -1226,3 +1226,11 @@ body.app-open #desktop{visibility:hidden}
   .bk-cover-row{gap:14px}
   .narration{padding-left:16px;padding-right:16px}
 }
+
+/* v42 生成拼图 sprite（mall-sheet/food-sheet） */
+.sheet-img{background-repeat:no-repeat;background-color:#e8e4dc}
+.mall-visual.sheet-img::after{display:none}
+.food-cell-emoji.sheet-img{width:104px;height:104px;border-radius:16px;display:block;margin:14px auto 0}
+.food-dish-emoji.sheet-img{width:210px;height:250px;border-radius:22px 22px 0 0}
+.food-line-emoji.sheet-img{width:64px;height:64px;border-radius:14px;flex:none}
+.mall-form-sheet{position:absolute;inset:0}
