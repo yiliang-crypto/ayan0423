@@ -862,6 +862,15 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
   }
   function activateDrag(e){
     cleanupDragResidue();
+    /* a background renderDesktop may have replaced the pressed node
+       between pointerdown and now; re-find it by id instead of
+       dragging a detached element */
+    if (!press.el.isConnected){
+      const fresh = findItem(press.id);
+      if (!fresh) return;
+      press.el = fresh;
+      press.fromDock = !!fresh.closest('#dock');
+    }
     const el = press.el, r = el.getBoundingClientRect(), gr = glyphRect(el);
     const snap = snapshot();
     const fromDock = press.fromDock;
@@ -1017,6 +1026,34 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     }
     landAndFinish(d, true);
   }
+  /* enter edit mode WITHOUT rebuilding the grid: renderDesktop() would
+     destroy the pressed node, and Safari then fires lostpointercapture
+     for it, which used to cancel the press before any drag could start
+     (v52 regression: nothing could be dragged). Toggle classes only;
+     the pressed element, its rect and the gesture all survive. The
+     editing padding shifts the grid down, so shift the recorded press
+     origin by the same delta to keep the grab offset exact. */
+  function enterEditingInPlace(){
+    const before = press && press.el.isConnected ?
+      press.el.getBoundingClientRect() : null;
+    ui.editing = true;
+    document.body.classList.add('editing');
+    $('#edit-done').hidden = false;
+    let rst = $('#widget-reset');
+    if (!rst){
+      rst = document.createElement('button'); rst.id = 'widget-reset';
+      rst.textContent = '组件复位';
+      rst.addEventListener('click', resetDesktopOrder);
+      $('#desktop').appendChild(rst);
+    }
+    rst.hidden = false;
+    fitDesktop();
+    if (before && press && press.el.isConnected){
+      const after = press.el.getBoundingClientRect();
+      press.startX += after.left - before.left;
+      press.startY += after.top - before.top;
+    }
+  }
   function cancelPress(){
     if (press && press.timer) clearTimeout(press.timer);
     press = null; blankPress = null;
@@ -1037,15 +1074,17 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     press = { pointerId:e.pointerId, id:item.dataset.deskId, fromDock, el:item,
       downTarget:e.target, startX:e.clientX, startY:e.clientY,
       wasEditing:ui.editing, longPressed:false, cancelled:false, timer:null };
-    try { item.setPointerCapture(e.pointerId); } catch(err){}
+    /* capture on <html>, never on the item: the item gets reparented
+       into the drag layer (and the grid may re-render), and losing the
+       capture element fires lostpointercapture, which must not kill
+       the gesture. <html> is never destroyed or moved; document-level
+       listeners receive every move/up either way. */
+    try { document.documentElement.setPointerCapture(e.pointerId); } catch(err){}
     if (!ui.editing){
       press.timer = setTimeout(() => {
         if (!press || press.cancelled) return;
         press.longPressed = true;
-        ui.editing = true; renderDesktop();
-        const fresh = findItem(press.id);
-        if (fresh){ press.el = fresh;
-          try { fresh.setPointerCapture(press.pointerId); } catch(err){} }
+        enterEditingInPlace();
       }, P.longPressMs);
     }
   });
@@ -1076,7 +1115,16 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
       const p = press; press = null;
       clearTimeout(p.timer);
       press = p;
-      activateDrag(e);
+      try { activateDrag(e); }
+      catch(err){
+        /* never leave deskDragActive/landing stuck: that froze every
+           later drag and queued renders forever */
+        if (drag) cleanupDragDom(drag);
+        drag = null; landing = false;
+        ui.deskDragActive = false; ui.deskRenderQueued = false;
+        cleanupDragResidue();
+        renderDesktop();
+      }
       press = null;
     }
   });
@@ -1115,6 +1163,11 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
   document.addEventListener('pointercancel', cancelGesture);
   document.addEventListener('lostpointercapture', e => {
     if (landing) return; /* normal after pointerup: already landing */
+    /* our capture lives on <html>; its loss only follows pointerup /
+       pointercancel, which are already handled. Never let it cancel
+       a live press or drag (the v52 drag-killer). */
+    if (e.target === document.documentElement) return;
+    if (drag && e.target === drag.el) return; /* reparented into layer */
     cancelGesture(e);
   });
   document.addEventListener('visibilitychange', () => {
