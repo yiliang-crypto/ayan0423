@@ -675,6 +675,38 @@ function slotIndexForPoint(slots, cx, cy, prev, pad){
   const proj = ((cx - (a.x + b.x) / 2) * vx + (cy - (a.y + b.y) / 2) * vy) / len;
   return proj > (pad == null ? DESK_DRAG.boundaryPadPx : pad) ? cand : prev;
 }
+/* A full-width card can only start below all preceding items. Pack
+   each prefix once, matching the desktop's four-column dense CSS grid.
+   Keep one insertion index per reachable row, preferring the original
+   index when several placements look identical. */
+function wideCardSlots(order, id, rect, rowHeight, gap){
+  const rows = [], slots = [], origin = order.indexOf(id);
+  function record(index){
+    const top = rect.top + rows.length * (rowHeight + gap);
+    const last = slots[slots.length - 1];
+    if (last && last.top === top){
+      if (last.index !== origin) last.index = index;
+      return;
+    }
+    slots.push({index, left:rect.left, right:rect.right, top,
+                bottom:top + 2 * rowHeight + gap});
+  }
+  record(0);
+  order.filter(key => key !== id).forEach((key, i) => {
+    const size = key.startsWith('widget:') ? 2 : 1;
+    search: for (let y = 0; ; y++){
+      for (let x = 0; x <= 4 - size; x++){
+        const mask = ((1 << size) - 1) << x;
+        if ((rows[y] & mask) || (size === 2 && (rows[y+1] & mask))) continue;
+        rows[y] = (rows[y] || 0) | mask;
+        if (size === 2) rows[y+1] = (rows[y+1] || 0) | mask;
+        break search;
+      }
+    }
+    record(i + 1);
+  });
+  return slots;
+}
 /* DESK_PURE_END */
 function resetDesktopOrder(){
   state.layout.desktopOrder = defaultDesktopOrder(state.layout.desktop);
@@ -761,6 +793,11 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
   /* stable insertion slots: snapshot-order item rects + one append slot.
      Captured once (and on scroll/resize), never from animating rects. */
   function captureSlots(){
+    if (drag.id === 'widget:char'){
+      const g = grid(), css = getComputedStyle(g);
+      return wideCardSlots(drag.snap.order, drag.id, g.getBoundingClientRect(),
+                           parseFloat(css.gridAutoRows), parseFloat(css.rowGap));
+    }
     const items = [...grid().children].filter(k => k.dataset.deskId);
     const slots = items.map(k => { const r = k.getBoundingClientRect();
       return { left:r.left, top:r.top, right:r.right, bottom:r.bottom }; });
@@ -851,6 +888,12 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
         e.clientX >= drag.dockGeom.rect.left - P.dockExitPadPx &&
         e.clientX <= drag.dockGeom.rect.right + P.dockExitPadPx) return;
     const dy = drag.scrollAtCapture - $('#desktop').scrollTop;
+    if (drag.id === 'widget:char'){
+      const prevRow = drag.slots.findIndex(slot => slot.index === drag.index);
+      const row = slotIndexForPoint(drag.slots, c.x, c.y - dy, prevRow, P.boundaryPadPx);
+      setPreview('desk', drag.slots[row].index);
+      return;
+    }
     const slots = dy ? drag.slots.map(r => ({ left:r.left, right:r.right,
       top:r.top + dy, bottom:r.bottom + dy })) : drag.slots;
     const prev = drag.zone === 'desk' ? drag.index : null;
@@ -912,6 +955,7 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     drag.layer = layer; drag.posEl = pos; drag.scaleEl = scale;
     setPreview(drag.zone, drag.index, true);
     moveLayer(e);
+    if (drag.id === 'widget:char') updatePreview(e);
     if (!reduced() && scale.animate)
       scale.animate([{ transform:'scale(1)' },
                      { transform:'scale(' + P.liftScale + ')' }],
