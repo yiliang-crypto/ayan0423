@@ -2147,8 +2147,8 @@ function parseNamedNpcs(text){
     .map((line, i) => {
       const [name, relation, role, secret, knows] = line.split('|').map(s => (s || '').trim());
       return { id: 'npc_manual_' + (i + 1), name, relation, role, secret,
-        knowsUser: /是|认识|yes/i.test(knows || '') };
-    }).filter(n => n.name);
+        knowsUser: /是|认识|yes/i.test(knows || ''), _blank: !name && line.includes('|') };
+    }).filter(n => n.name || n._blank);
 }
 
 /* 砖红细线图标（书架/新建书本） */
@@ -2430,7 +2430,7 @@ async function worldPrepare(){
   if (!w.id || w.status === 'ready'){ w.id = C.uid('world'); w.stages = {}; w.version++; }
   w.status = 'preparing'; w.error = ''; ui.worldPreparing = true; save(); render();
   const cast = s.castIds.map(id => charById(id)).filter(Boolean);
-  const named = parseNamedNpcs(s.namedNpcs);
+  const named = parseNamedNpcs(s.namedNpcs).filter(n => n.name);
   const peopleBrief = () => [{ id: 'user', name: state.user.name, bio: state.user.bio || '',
       card: userCardText() }]
     .concat(cast.map(c => ({ id: c.id, name: c.name, bio: c.bio || c.job || '',
