@@ -144,7 +144,7 @@ function defaultState(){
     user: { id:'user', name:'', callName:'', bio:'', avatar:'', bg:'' },
     chars: [],                       // {id,name,avatar,job,personality,speech,relation,background,places,routine,extra}
     layout: { desktop:['feed','shop','food','album','calendar','settings'],
-              dock:['chat','reality','contacts','looks'], widgetPos:null },
+              dock:['chat','reality','contacts','looks'], desktopOrder:null },
     wallpaper: '',
     customIcons: {},
     shopFavs: [],
@@ -390,7 +390,7 @@ function render(restoreScroll){
 function iconHtml(app){
   const a = APPS[app];
   const custom = state.customIcons && state.customIcons[app];
-  return '<button class="app-icon" data-app="' + app + '" aria-label="' + a.name + '">' +
+  return '<button class="app-icon" data-app="' + app + '" data-desk-id="' + app + '" aria-label="' + a.name + '">' +
     '<span class="glyph">' + (custom ? '<img src="' + custom + '" alt="">' : appIconSvg(app)) + '</span>' +
     '<span class="label">' + a.name + '</span>' +
     '</button>';
@@ -425,7 +425,7 @@ function widgetCounts(){
     (w.error || w.status === 'failed' ? 1 : 0);
   return { talk, live, sys, total: talk + live + sys };
 }
-function desktopWidgetsHtml(){
+function desktopWidgetsMap(){
   const cast = (worldState().setup.castIds || []).map(charById).filter(Boolean);
   const main = cast[0] || state.chars[0] || null;
   const st = main ? (state.charStates[main.id] || {}) : {};
@@ -461,7 +461,7 @@ function desktopWidgetsHtml(){
     '<span class="wg-nnum">' + n + '</span></button>';
   const talkIcon = '<svg class="wg-nicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
     'stroke-width="1.8" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8c-1.2 0-2.4-.3-3.4-.7L4 20l.8-3.9A8 8 0 1 1 21 12Z"/></svg>';
-  return '<section class="wg wg-char" data-widget="char" data-widget-app="looks" role="button" aria-label="Char 状态">' +
+  return { 'widget:char': '<section class="wg wg-char desk-span-char" data-desk-id="widget:char" data-widget="char" data-widget-app="looks" role="button" aria-label="Char 状态">' +
       '<span class="wg-spark" aria-hidden="true">✦</span>' +
       '<div class="wg-char-main">' +
         (main ? avatarHtml(main, 'wg-avatar') : '<span class="avatar wg-avatar">a</span>') +
@@ -472,8 +472,8 @@ function desktopWidgetsHtml(){
           '<div class="wg-kv">story&nbsp;&nbsp;·&nbsp;&nbsp;' + fmtTime(story.getTime()) + '</div>' +
         '</div></div>' +
       '<div class="wg-os">（' + esc(os || '……') + '）</div>' +
-    '</section>' +
-      '<section class="wg wg-notif" data-widget="notif" aria-label="通知">' +
+    '</section>',
+    'widget:notice': '<section class="wg wg-notif desk-span-sq" data-desk-id="widget:notice" data-widget="notif" aria-label="通知">' +
         '<div class="wg-nhead"><span>NOTIFICATION</span>' +
         (c.total ? '<span class="wg-redbadge">' + (c.total > 99 ? '99+' : c.total) + '</span>' : '') +
         '</div>' +
@@ -481,8 +481,8 @@ function desktopWidgetsHtml(){
         notifRow('chat', '', 'Talk', c.talk, talkIcon) +
         notifRow('feed', 'notifications', 'Live', c.live) +
         notifRow('reality', '', '系统提示', c.sys) +
-      '</section>' +
-      '<section class="wg wg-cal" data-widget="cal" data-widget-app="calendar" role="button" aria-label="日历">' +
+      '</section>',
+    'widget:calendar': '<section class="wg wg-cal desk-span-sq" data-desk-id="widget:calendar" data-widget="cal" data-widget-app="calendar" role="button" aria-label="日历">' +
         '<div class="wg-cal-top"><span class="wg-dday">' +
           (dday == null ? 'D-—' : dday === 0 ? 'D-day' : 'D-' + dday) +
           ' <small>days</small></span><span class="wg-doy">#' + doy + '</span></div>' +
@@ -497,65 +497,62 @@ function desktopWidgetsHtml(){
               '<span class="wg-cal-title">' + esc(x.e.title || '') + '</span></div>';
           }).join('') : '<div><span>no plans</span></div>') +
         '</div>' +
-      '</section>';
+      '</section>' };
 }
-/* widget free positioning (v45): pos stored as {x: fraction of container width, y: px} */
-function widgetDefaultPos(W, heights, gridBottom){
-  const charY = gridBottom + 34;
-  const sqY = charY + heights.char + 16;
-  return { char:{ x:0, y:charY }, notif:{ x:0, y:sqY },
-           cal:{ x:(W / 2 + 8) / W, y:sqY } };
+/* unified desktop grid order (v46): icons 1x1 + widgets in same grid layer */
+const WIDGET_IDS = ['widget:char','widget:notice','widget:calendar'];
+function defaultDesktopOrder(desktop){
+  return (desktop || []).filter(a => APPS[a]).concat(WIDGET_IDS);
 }
-function clampWidgetPos(pos, W, w){
-  return { x: Math.min(Math.max(pos.x, 0), Math.max(0, (W - w) / W)),
-           y: Math.max(0, pos.y) };
-}
-function snapWidgetPos(px, py, W, w){
-  const cands = [0, W - w, (W - w) / 2, W / 2 + 8, W / 2 - 8 - w];
-  let x = px;
-  for (const c of cands) if (Math.abs(px - c) < 20){ x = c; break; }
-  x = Math.min(Math.max(x, 0), Math.max(0, W - w));
-  return { x: x / W, y: Math.max(0, Math.round(py / 8) * 8) };
-}
-function layoutWidgets(){
-  const wg = $('#desktop-widgets'); if (!wg) return;
-  const W = wg.clientWidth || 350;
-  const els = {};
-  wg.querySelectorAll('[data-widget]').forEach(el => els[el.dataset.widget] = el);
-  const heights = {}; const widths = {};
-  for (const k in els){ heights[k] = els[k].offsetHeight; widths[k] = els[k].offsetWidth; }
-  const grid = $('#desktop-grid');
-  const gridBottom = grid ? grid.offsetHeight : 200;
-  const def = widgetDefaultPos(W, heights, gridBottom);
-  const saved = state.layout.widgetPos || {};
-  let bottom = 0;
-  for (const k in els){
-    const pos = clampWidgetPos(saved[k] || def[k], W, widths[k]);
-    els[k].style.left = (pos.x * W) + 'px';
-    els[k].style.top = pos.y + 'px';
-    bottom = Math.max(bottom, pos.y + heights[k]);
+function normalizeDesktopOrder(order, desktop, dock){
+  const dockSet = new Set(dock || []);
+  const seen = new Set(); const out = [];
+  for (const id of (Array.isArray(order) ? order : [])){
+    if (seen.has(id)) continue;
+    if (WIDGET_IDS.includes(id) || (APPS[id] && !dockSet.has(id))){
+      seen.add(id); out.push(id);
+    }
   }
-  wg.style.height = (bottom + 12) + 'px';
-  if (grid) grid.style.marginBottom = Math.max(0, bottom - gridBottom + 12) + 'px';
+  for (const a of (desktop || []))
+    if (APPS[a] && !dockSet.has(a) && !seen.has(a)){ seen.add(a); out.push(a); }
+  for (const a of Object.keys(APPS))
+    if (!dockSet.has(a) && !seen.has(a)){ seen.add(a); out.push(a); }
+  for (const w of WIDGET_IDS)
+    if (!seen.has(w)){ seen.add(w); out.push(w); }
+  return out;
+}
+function ensureDesktopOrder(){
+  const L = state.layout;
+  L.desktopOrder = normalizeDesktopOrder(L.desktopOrder, L.desktop, L.dock);
+  L.desktop = L.desktopOrder.filter(id => APPS[id]);
+  delete L.widgetPos;
+  return L.desktopOrder;
+}
+function reorderInsert(order, dragId, targetId, after){
+  const out = order.filter(id => id !== dragId);
+  let idx = out.indexOf(targetId);
+  if (idx < 0) idx = out.length; else if (after) idx += 1;
+  out.splice(idx, 0, dragId);
+  return out;
+}
+function resetDesktopOrder(){
+  state.layout.desktopOrder = defaultDesktopOrder(state.layout.desktop);
+  ensureDesktopOrder(); save(); renderDesktop();
+  toast('小组件已恢复默认顺序');
 }
 function renderDesktop(){
   $('#wallpaper').style.backgroundImage = state.wallpaper
     ? 'url(' + state.wallpaper + ')' : '';
-  $('#desktop-grid').innerHTML = state.layout.desktop.map(iconHtml).join('');
-  let wg = $('#desktop-widgets');
-  if (!wg){
-    wg = document.createElement('div'); wg.id = 'desktop-widgets';
-    $('#desktop').insertBefore(wg, $('#dock'));
-  }
-  wg.innerHTML = desktopWidgetsHtml();
-  layoutWidgets();
+  const order = ensureDesktopOrder();
+  const widgets = desktopWidgetsMap();
+  $('#desktop-grid').innerHTML = order.map(id =>
+    WIDGET_IDS.includes(id) ? widgets[id] : iconHtml(id)).join('');
+  const oldWg = $('#desktop-widgets'); if (oldWg) oldWg.remove();
   let rst = $('#widget-reset');
   if (!rst){
     rst = document.createElement('button'); rst.id = 'widget-reset';
     rst.textContent = '组件复位';
-    rst.addEventListener('click', () => {
-      state.layout.widgetPos = null; save(); renderDesktop(); toast('小组件已恢复默认位置');
-    });
+    rst.addEventListener('click', resetDesktopOrder);
     $('#desktop').appendChild(rst);
   }
   rst.hidden = !ui.editing;
@@ -563,97 +560,162 @@ function renderDesktop(){
   document.body.classList.toggle('editing', ui.editing);
   $('#edit-done').hidden = !ui.editing;
 }
-/* long-press to edit; drag icons to reorder, drag widgets freely (v45) */
+/* long-press to edit; drag icons/widgets, others make way live (v46) */
 (function desktopGestures(){
-  let pressTimer = null, dragEl = null, startX = 0, startY = 0, moved = false;
-  let wgDrag = null; // {el, key, dx, dy, baseLeft, baseTop, active}
-  function beginWidgetDrag(el, e){
-    const wg = $('#desktop-widgets');
-    wgDrag = { el, key: el.dataset.widget, active:false,
-      startLeft: parseFloat(el.style.left) || 0,
-      startTop: parseFloat(el.style.top) || 0, W: wg.clientWidth };
-    el.classList.add('wg-dragging');
-    $('#desktop').style.overflowY = 'hidden';
+  let pressTimer = null, startX = 0, startY = 0, moved = false;
+  let drag = null; // {el,id,fromDock,active,grabDX,grabDY,placeholder,downTarget}
+  const grid = () => $('#desktop-grid');
+  function findItem(id){
+    return document.querySelector('#desktop-grid [data-desk-id="' + id + '"]');
   }
-  function endWidgetDrag(saveIt){
-    if (!wgDrag) return;
-    const { el, key, W } = wgDrag;
-    el.classList.remove('wg-dragging');
-    el.style.transform = '';
-    $('#desktop').style.overflowY = '';
-    if (saveIt && wgDrag.active){
-      const px = (parseFloat(el.style.left) || 0);
-      const py = (parseFloat(el.style.top) || 0);
-      if (!state.layout.widgetPos) state.layout.widgetPos = {};
-      state.layout.widgetPos[key] = snapWidgetPos(px, py, W, el.offsetWidth);
+  function beginDrag(el, id, fromDock){
+    drag = { el, id, fromDock, active:false, placeholder:null,
+      grabDX: startX - el.getBoundingClientRect().left,
+      grabDY: startY - el.getBoundingClientRect().top };
+  }
+  function activateDrag(e){
+    const el = drag.el, r = el.getBoundingClientRect();
+    drag.active = true;
+    if (!drag.fromDock){
+      const ph = document.createElement('div');
+      ph.className = 'desk-placeholder' +
+        (el.classList.contains('desk-span-char') ? ' desk-span-char' :
+         el.classList.contains('desk-span-sq') ? ' desk-span-sq' : '');
+      ph.dataset.placeholderFor = drag.id;
+      el.parentNode.insertBefore(ph, el);
+      drag.placeholder = ph;
+    }
+    el.style.width = r.width + 'px'; el.style.height = r.height + 'px';
+    el.classList.add('desk-dragging');
+    document.body.appendChild(el);
+    moveDragEl(e);
+  }
+  function moveDragEl(e){
+    drag.el.style.left = (e.clientX - drag.grabDX) + 'px';
+    drag.el.style.top = (e.clientY - drag.grabDY) + 'px';
+  }
+  function flipMove(ph, target, after){
+    const kids = [...grid().children];
+    const rects = new Map(kids.map(k => [k, k.getBoundingClientRect()]));
+    if (after) target.after(ph); else target.before(ph);
+    for (const k of grid().children){
+      if (k === ph || !k.animate) continue;
+      const a = rects.get(k); if (!a) continue;
+      const b = k.getBoundingClientRect();
+      const dx = a.left - b.left, dy = a.top - b.top;
+      if (dx || dy) k.animate(
+        [{ transform:'translate(' + dx + 'px,' + dy + 'px)' }, { transform:'none' }],
+        { duration:220, easing:'cubic-bezier(.32,.72,.24,1)' });
+    }
+  }
+  function updatePlaceholder(e){
+    const ph = drag.placeholder; if (!ph) return;
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const target = under && under.closest ?
+      under.closest('#desktop-grid > [data-desk-id]') : null;
+    if (!target) return;
+    const r = target.getBoundingClientRect();
+    let after;
+    if (e.clientY < r.top + r.height * .28) after = false;
+    else if (e.clientY > r.bottom - r.height * .28) after = true;
+    else after = e.clientX > r.left + r.width / 2;
+    const ref = after ? target.nextElementSibling : target;
+    if (ref === ph || ph.nextElementSibling === ref && !after) return;
+    if (after && ph === target.nextElementSibling) return;
+    flipMove(ph, target, after);
+  }
+  function finishDrag(e, cancelled){
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (d.active && !cancelled){
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const inDock = !!(under && under.closest && under.closest('#dock'));
+      if (d.fromDock){
+        const t = under && under.closest ?
+          under.closest('#desktop-grid > [data-desk-id], #dock .app-icon') : null;
+        moveIcon(d.id, t ? (t.dataset.deskId || t.dataset.app) : null, inDock);
+      } else if (inDock && APPS[d.id]){
+        moveIcon(d.id, null, true);
+      } else if (d.placeholder){
+        const ids = [...grid().children].map(k =>
+          k === d.placeholder ? d.id : k.dataset.deskId).filter(Boolean);
+        state.layout.desktopOrder = ids;
+        ensureDesktopOrder();
+      }
       save();
     }
-    wgDrag = null;
+    if (d.el.parentNode === document.body) d.el.remove();
     renderDesktop();
   }
   document.addEventListener('pointerdown', e => {
     if (!$('#app-window').hidden) return;
-    const icon = e.target.closest('#desktop .app-icon');
-    const wgEl = !icon && e.target.closest ? e.target.closest('#desktop .wg') : null;
-    if (!icon && !wgEl) return;
+    const item = e.target.closest ? e.target.closest('#desktop-grid > [data-desk-id]') : null;
+    const dockIcon = !item && e.target.closest ? e.target.closest('#dock .app-icon') : null;
+    if (!item && !dockIcon) return;
     startX = e.clientX; startY = e.clientY; moved = false;
-    if (wgEl && ui.editing){ beginWidgetDrag(wgEl, e); return; }
+    const id = item ? item.dataset.deskId : dockIcon.dataset.app;
+    const downTarget = e.target;
+    if (ui.editing){ beginDrag(item || dockIcon, id, !!dockIcon); drag.downTarget = downTarget; return; }
     pressTimer = setTimeout(() => {
       if (moved) return;
       ui.editing = true; renderDesktop();
-      if (wgEl){
-        const fresh = document.querySelector('[data-widget="' + wgEl.dataset.widget + '"]');
-        if (fresh) beginWidgetDrag(fresh, e);
-      }
+      const fresh = item ? findItem(id) :
+        document.querySelector('#dock [data-app="' + id + '"]');
+      if (fresh){ beginDrag(fresh, id, !!dockIcon); drag.downTarget = downTarget; }
     }, 480);
-    if (icon && ui.editing) dragEl = icon;
+    drag = { pending:true, id, fromDock:!!dockIcon, downTarget, el:item || dockIcon, active:false };
   });
   document.addEventListener('pointermove', e => {
     if (Math.abs(e.clientX-startX) + Math.abs(e.clientY-startY) > 8){
       moved = true; clearTimeout(pressTimer);
     }
-    if (wgDrag){
-      wgDrag.active = true;
-      const dx = e.clientX - startX, dy = e.clientY - startY;
-      wgDrag.el.style.left = (wgDrag.startLeft + dx) + 'px';
-      wgDrag.el.style.top = Math.max(0, wgDrag.startTop + dy) + 'px';
-      return;
+    if (!drag || drag.pending || !ui.editing) return;
+    if (!drag.active){
+      if (!moved) return;
+      activateDrag(e);
     }
-    if (dragEl && ui.editing){
-      dragEl.style.transform = 'translate(' + (e.clientX-startX) + 'px,' + (e.clientY-startY) + 'px) scale(1.12)';
-      dragEl.style.zIndex = 9; dragEl.style.position = 'relative'; dragEl.style.pointerEvents = 'none';
-    }
+    moveDragEl(e);
+    const desk = $('#desktop');
+    if (e.clientY > innerHeight - 150) desk.scrollTop += 10;
+    else if (e.clientY < 90) desk.scrollTop -= 10;
+    updatePlaceholder(e);
   });
   document.addEventListener('pointerup', e => {
     clearTimeout(pressTimer);
-    if (wgDrag){ const wasActive = wgDrag.active; endWidgetDrag(true); if (wasActive) return; }
-    const icon = e.target.closest('#desktop .app-icon');
-    if (dragEl && ui.editing && moved){
-      const app = dragEl.dataset.app;
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      const targetIcon = under && under.closest ? under.closest('#desktop .app-icon') : null;
-      const inDock = !!(under && under.closest && under.closest('#dock'));
-      moveIcon(app, targetIcon ? targetIcon.dataset.app : null, inDock);
-      dragEl = null; renderDesktop(); save(); return;
+    if (drag && !drag.pending && drag.active){ finishDrag(e, false); return; }
+    const wasEditing = ui.editing;
+    const d = drag; drag = null;
+    if (wasEditing || moved || !d) return;
+    const t = d.downTarget;
+    const wgEl = t.closest ? t.closest('[data-widget-app]') : null;
+    if (wgEl && !d.fromDock && WIDGET_IDS.includes(d.id)){
+      openApp(wgEl.dataset.widgetApp, wgEl.dataset.widgetPage || undefined); return;
     }
-    dragEl = null;
-    if (icon && !moved && !ui.editing) openApp(icon.dataset.app);
-    const wgEl = !icon && e.target.closest ? e.target.closest('[data-widget-app]') : null;
-    if (wgEl && !moved && !ui.editing)
-      openApp(wgEl.dataset.widgetApp, wgEl.dataset.widgetPage || undefined);
+    if (APPS[d.id]) openApp(d.id);
   });
-  document.addEventListener('pointercancel', () => { clearTimeout(pressTimer); endWidgetDrag(false); dragEl = null; });
+  document.addEventListener('pointercancel', e => {
+    clearTimeout(pressTimer);
+    if (drag && !drag.pending && drag.active) finishDrag(e, true);
+    drag = null;
+  });
   $('#edit-done').addEventListener('click', () => { ui.editing = false; renderDesktop(); });
 })();
-function moveIcon(app, targetApp, toDock){
+function moveIcon(app, targetId, toDock){
   const L = state.layout;
+  ensureDesktopOrder();
   const fromDock = L.dock.includes(app);
-  L.desktop = L.desktop.filter(a => a !== app);
   L.dock = L.dock.filter(a => a !== app);
-  let dest = toDock ? L.dock : L.desktop;
-  if (toDock && !fromDock && L.dock.length >= 4){ toast('Dock 最多放四个'); dest = L.desktop; }
-  const idx = targetApp ? dest.indexOf(targetApp) : -1;
-  if (idx >= 0) dest.splice(idx, 0, app); else dest.push(app);
+  L.desktopOrder = L.desktopOrder.filter(id => id !== app);
+  if (toDock && !fromDock && L.dock.length >= 4){
+    toast('Dock 最多放四个'); toDock = false;
+  }
+  if (toDock){
+    const idx = targetId ? L.dock.indexOf(targetId) : -1;
+    if (idx >= 0) L.dock.splice(idx, 0, app); else L.dock.push(app);
+  } else {
+    L.desktopOrder = reorderInsert(L.desktopOrder, app, targetId, false);
+  }
+  ensureDesktopOrder();
 }
 /* left-edge swipe back inside apps */
 (function edgeSwipe(){
@@ -1104,7 +1166,7 @@ PAGES.settings = {
         ? '<span data-act="icon-reset-one" data-arg="' + app + '" style="color:var(--accent);padding:8px">恢复</span>' : '') +
       '<span class="chev">›</span></button>').join('') + '</div>' +
     '<button class="btn secondary" data-act="icons-reset-all">全部恢复默认图标</button>' +
-    '<button class="btn secondary" style="margin-top:10px" data-act="widgets-reset">小组件恢复默认位置</button></div>';
+    '<button class="btn secondary" style="margin-top:10px" data-act="widgets-reset">小组件恢复默认顺序</button></div>';
   },
   wallpaper(){
     return navbar('壁纸') + '<div class="scroll">' +
@@ -6105,7 +6167,7 @@ const ACTIONS = {
   'icons-reset-all': () => confirmSheet('恢复默认图标', '将清除全部自定义图标图片，回到默认套装。', '全部恢复', () => {
     state.customIcons = {}; save(); render(); renderDesktop();
   }),
-  'widgets-reset': () => { state.layout.widgetPos = null; save(); renderDesktop(); toast('小组件已恢复默认位置'); },
+  'widgets-reset': () => resetDesktopOrder(),
   'set-api': () => push('api'),
   'set-backup': () => push('backup'),
   'wallet-init': () => {
