@@ -567,6 +567,9 @@ function dropTargetForPoint(rects, x, y, dragTopY){
 }
 /* desktop fits one screen: shrink row height before allowing scroll.
    avail = px for grid, rows = grid row count. */
+/* internal widget scale follows compressed row height so content shrinks
+   with its grid cell instead of overflowing it (v50) */
+function deskScale(rowH){ return Math.max(.6, Math.min(1, rowH / 88)); }
 function deskFit(avail, rows){
   const gap = 18, base = 88, min = 54;
   if (!rows || avail <= 0) return { rowH:base, scrollable:false };
@@ -601,6 +604,7 @@ function fitDesktop(){
   const rows = Math.max(1, Math.round((gridEl.scrollHeight + 18) / 106));
   const fit = deskFit(avail, rows);
   gridEl.style.gridAutoRows = fit.rowH + 'px';
+  desk.style.setProperty('--desk-scale', deskScale(fit.rowH).toFixed(3));
   desk.classList.toggle('desk-scrollable', fit.scrollable);
   desk.classList.toggle('desk-compact', fit.rowH < 76);
   if (!fit.scrollable) desk.scrollTop = 0;
