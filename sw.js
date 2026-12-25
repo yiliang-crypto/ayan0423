@@ -1,5 +1,5 @@
 /* ayan service worker: versioned app shell only. API requests & keys never cached. */
-const VERSION = 'ayan-shell-v46';
+const VERSION = 'ayan-shell-v47';
 const SHELL = ['./','./index.html','./styles.css','./core.js','./catalog.js','./app.js',
   './mall-sheet.webp','./food-sheet.webp','./manifest.webmanifest','./icon-192.png','./icon-512.png','./apple-touch-icon.png'];
 self.addEventListener('install', e => {

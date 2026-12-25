@@ -528,13 +528,40 @@ function ensureDesktopOrder(){
   delete L.widgetPos;
   return L.desktopOrder;
 }
+/* DESK_PURE_START */
 function reorderInsert(order, dragId, targetId, after){
+  if (dragId === targetId) return order.slice();
   const out = order.filter(id => id !== dragId);
   let idx = out.indexOf(targetId);
   if (idx < 0) idx = out.length; else if (after) idx += 1;
   out.splice(idx, 0, dragId);
   return out;
 }
+/* rects: [{id,left,top,right,bottom}] in DOM order, placeholder excluded.
+   Geometry-based (not elementFromPoint) so the grid top padding, row gaps
+   and blank areas are valid drop zones. targetId null = append at end. */
+function dropTargetForPoint(rects, x, y){
+  if (!rects.length) return { targetId:null, after:true };
+  const first = rects[0];
+  const topZone = first.top + Math.min(28, (first.bottom - first.top) * .34);
+  if (y <= topZone) return { targetId:first.id, after:false };
+  const last = rects[rects.length - 1];
+  if (y >= last.bottom) return { targetId:null, after:true };
+  let best = null, bd = Infinity;
+  for (const r of rects){
+    const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+    const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+    const d = dx * dx + dy * dy;
+    if (d < bd){ bd = d; best = r; }
+  }
+  const h = best.bottom - best.top;
+  let after;
+  if (y < best.top + h * .28) after = false;
+  else if (y > best.bottom - h * .28) after = true;
+  else after = x > (best.left + best.right) / 2;
+  return { targetId:best.id, after };
+}
+/* DESK_PURE_END */
 function resetDesktopOrder(){
   state.layout.desktopOrder = defaultDesktopOrder(state.layout.desktop);
   ensureDesktopOrder(); save(); renderDesktop();
@@ -588,16 +615,30 @@ function renderDesktop(){
     el.style.width = r.width + 'px'; el.style.height = r.height + 'px';
     el.classList.add('desk-dragging');
     document.body.appendChild(el);
+    drag.lastX = e.clientX; drag.lastY = e.clientY;
     moveDragEl(e);
+    /* holding the finger at an edge keeps scrolling; placeholder is
+       recomputed after each scroll step so the target is not lost */
+    drag.scrollTimer = setInterval(() => {
+      if (!drag || !drag.active) return;
+      const desk = $('#desktop'); let dy = 0;
+      if (drag.lastY > innerHeight - 150) dy = 10;
+      else if (drag.lastY < 90) dy = -10;
+      if (!dy) return;
+      const before = desk.scrollTop;
+      desk.scrollTop += dy;
+      if (desk.scrollTop !== before)
+        updatePlaceholder({ clientX:drag.lastX, clientY:drag.lastY });
+    }, 50);
   }
   function moveDragEl(e){
     drag.el.style.left = (e.clientX - drag.grabDX) + 'px';
     drag.el.style.top = (e.clientY - drag.grabDY) + 'px';
   }
-  function flipMove(ph, target, after){
+  function flipMove(ph, ref){
     const kids = [...grid().children];
     const rects = new Map(kids.map(k => [k, k.getBoundingClientRect()]));
-    if (after) target.after(ph); else target.before(ph);
+    if (ref) ref.before(ph); else grid().appendChild(ph);
     for (const k of grid().children){
       if (k === ph || !k.animate) continue;
       const a = rects.get(k); if (!a) continue;
@@ -608,32 +649,43 @@ function renderDesktop(){
         { duration:220, easing:'cubic-bezier(.32,.72,.24,1)' });
     }
   }
+  function gridRects(exclude){
+    return [...grid().children]
+      .filter(k => k !== exclude && k.dataset.deskId)
+      .map(k => { const r = k.getBoundingClientRect();
+        return { id:k.dataset.deskId, el:k,
+          left:r.left, top:r.top, right:r.right, bottom:r.bottom }; });
+  }
   function updatePlaceholder(e){
     const ph = drag.placeholder; if (!ph) return;
-    const under = document.elementFromPoint(e.clientX, e.clientY);
-    const target = under && under.closest ?
-      under.closest('#desktop-grid > [data-desk-id]') : null;
-    if (!target) return;
-    const r = target.getBoundingClientRect();
-    let after;
-    if (e.clientY < r.top + r.height * .28) after = false;
-    else if (e.clientY > r.bottom - r.height * .28) after = true;
-    else after = e.clientX > r.left + r.width / 2;
-    const ref = after ? target.nextElementSibling : target;
-    if (ref === ph || ph.nextElementSibling === ref && !after) return;
-    if (after && ph === target.nextElementSibling) return;
-    flipMove(ph, target, after);
+    const rects = gridRects(ph);
+    const drop = dropTargetForPoint(rects, e.clientX, e.clientY);
+    let ref = null;
+    if (drop.targetId){
+      const t = rects.find(r => r.id === drop.targetId).el;
+      ref = drop.after ? t.nextElementSibling : t;
+      if (ref === ph) ref = ph.nextElementSibling;
+    }
+    if (ph.nextElementSibling === ref) return;
+    if (!ref && ph === grid().lastElementChild) return;
+    flipMove(ph, ref);
   }
   function finishDrag(e, cancelled){
     if (!drag) return;
     const d = drag; drag = null;
+    if (d.scrollTimer) clearInterval(d.scrollTimer);
     if (d.active && !cancelled){
       const under = document.elementFromPoint(e.clientX, e.clientY);
       const inDock = !!(under && under.closest && under.closest('#dock'));
       if (d.fromDock){
-        const t = under && under.closest ?
-          under.closest('#desktop-grid > [data-desk-id], #dock .app-icon') : null;
-        moveIcon(d.id, t ? (t.dataset.deskId || t.dataset.app) : null, inDock);
+        if (inDock){
+          const t = under && under.closest ?
+            under.closest('#dock .app-icon') : null;
+          moveIcon(d.id, t ? t.dataset.app : null, true);
+        } else {
+          const drop = dropTargetForPoint(gridRects(null), e.clientX, e.clientY);
+          moveIcon(d.id, drop.targetId, false, drop.after);
+        }
       } else if (inDock && APPS[d.id]){
         moveIcon(d.id, null, true);
       } else if (d.placeholder){
@@ -674,10 +726,8 @@ function renderDesktop(){
       if (!moved) return;
       activateDrag(e);
     }
+    drag.lastX = e.clientX; drag.lastY = e.clientY;
     moveDragEl(e);
-    const desk = $('#desktop');
-    if (e.clientY > innerHeight - 150) desk.scrollTop += 10;
-    else if (e.clientY < 90) desk.scrollTop -= 10;
     updatePlaceholder(e);
   });
   document.addEventListener('pointerup', e => {
@@ -700,7 +750,7 @@ function renderDesktop(){
   });
   $('#edit-done').addEventListener('click', () => { ui.editing = false; renderDesktop(); });
 })();
-function moveIcon(app, targetId, toDock){
+function moveIcon(app, targetId, toDock, after){
   const L = state.layout;
   ensureDesktopOrder();
   const fromDock = L.dock.includes(app);
@@ -713,7 +763,7 @@ function moveIcon(app, targetId, toDock){
     const idx = targetId ? L.dock.indexOf(targetId) : -1;
     if (idx >= 0) L.dock.splice(idx, 0, app); else L.dock.push(app);
   } else {
-    L.desktopOrder = reorderInsert(L.desktopOrder, app, targetId, false);
+    L.desktopOrder = reorderInsert(L.desktopOrder, app, targetId, !!after);
   }
   ensureDesktopOrder();
 }
