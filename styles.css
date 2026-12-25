@@ -31,7 +31,7 @@ body.editing .app-icon .glyph{animation:wiggle .25s infinite alternate}
   backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6);
   border:1px solid var(--glass-border);box-shadow:0 10px 32px rgba(30,50,80,.18)}
 #dock .app-icon .label{display:none}
-#edit-done{position:absolute;top:calc(var(--sat) + 14px);right:calc(var(--sar) + 16px);background:var(--glass);
+#edit-done{position:absolute;right:calc(var(--sar) + 16px);background:var(--glass);
   backdrop-filter:blur(16px);border:1px solid var(--glass-border);border-radius:20px;padding:4px 18px;font-weight:600}
 /* App window */
 #app-window{position:fixed;inset:0;z-index:5;background:var(--bg);overflow:hidden}
@@ -1237,7 +1237,6 @@ body.app-open #desktop{visibility:hidden}
 
 /* ---------- desktop widgets v44 / unified grid v46 ---------- */
 #desktop{overflow:hidden;overscroll-behavior:none;touch-action:manipulation}
-body.editing #desktop{padding-top:calc(var(--sat) + 68px)}
 #desktop.desk-scrollable{overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 #desktop::-webkit-scrollbar{display:none}
 #dock{position:fixed;z-index:4}
@@ -1272,10 +1271,18 @@ body.editing .wg{animation:wiggle .28s infinite alternate}
 .desk-dragging.wg-char{background:linear-gradient(160deg,#f4f7fb,#e3eaf3)}
 .desk-dragging.wg-notif{background:linear-gradient(165deg,#3a3c42,#222328)}
 .desk-dragging.wg-cal{background:#ffffff}
-#widget-reset{position:fixed;top:calc(var(--sat) + 14px);left:calc(var(--sal) + calc(16px*var(--desk-scale,1)));z-index:5;
-  background:rgba(255,255,255,.85);backdrop-filter:blur(calc(16px*var(--desk-scale,1)));-webkit-backdrop-filter:blur(calc(16px*var(--desk-scale,1)));
-  border:1px solid rgba(255,255,255,.7);border-radius:calc(999px*var(--desk-scale,1));padding:calc(7px*var(--desk-scale,1)) calc(14px*var(--desk-scale,1));
-  font-size:calc(13.5px*var(--desk-scale,1));color:#3c434c;box-shadow:0 calc(6px*var(--desk-scale,1)) calc(18px*var(--desk-scale,1)) rgba(35,50,80,.18)}
+/* Keep the controls inside the existing 28px below the safe area.
+   The grid retains the same origin and row height throughout editing. */
+#widget-reset{left:calc(var(--sal) + 16px);color:#3c434c;background:rgba(255,255,255,.85)}
+#edit-done,#widget-reset{position:fixed;z-index:5;top:calc(var(--sat) + 1px);
+  height:24px;min-height:24px;min-width:64px;padding:0 12px;line-height:22px;
+  font-size:13px;border-radius:999px;border:1px solid rgba(255,255,255,.7);
+  white-space:nowrap;touch-action:manipulation;
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  box-shadow:0 2px 6px rgba(35,50,80,.12)}
+#edit-done::before,#widget-reset::before{content:"";position:absolute;inset:-2px -10px -3px}
+#desk-drag-layer .desk-from-grid.app-icon{gap:calc(6px*var(--desk-scale,1))}
+#desk-drag-layer .desk-from-grid .glyph{width:calc(60px*var(--desk-scale,1));height:calc(60px*var(--desk-scale,1));font-size:calc(30px*var(--desk-scale,1));flex:none}
 .wg{border-radius:calc(28px*var(--desk-scale,1));position:relative;text-align:left;
   box-shadow:0 calc(14px*var(--desk-scale,1)) calc(36px*var(--desk-scale,1)) rgba(35,50,80,.16),inset 0 1px 0 rgba(255,255,255,.75);
   border:1px solid rgba(255,255,255,.65)}

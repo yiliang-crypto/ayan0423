@@ -914,7 +914,11 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
       press.el = fresh;
       press.fromDock = !!fresh.closest('#dock');
     }
-    const el = press.el, r = el.getBoundingClientRect(), gr = glyphRect(el);
+    const el = press.el;
+    // Stop the rotation before measuring. A rotated bounding box would
+    // permanently add several pixels to the lifted card until release.
+    el.classList.add('desk-dragging');
+    const r = el.getBoundingClientRect(), gr = glyphRect(el);
     const snap = snapshot();
     const fromDock = press.fromDock;
     drag = { el, id:press.id, fromDock, snap, pointerId:press.pointerId,
@@ -949,7 +953,9 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     pos.style.width = r.width + 'px'; pos.style.height = r.height + 'px';
     scale.style.transformOrigin = drag.grabDX + 'px ' + drag.grabDY + 'px';
     el.style.width = r.width + 'px'; el.style.height = r.height + 'px';
-    el.classList.add('desk-dragging');
+    layer.style.setProperty('--desk-scale',
+      getComputedStyle($('#desktop')).getPropertyValue('--desk-scale').trim() || '1');
+    if (!fromDock && APPS[drag.id]) el.classList.add('desk-from-grid');
     scale.appendChild(el); pos.appendChild(scale); layer.appendChild(pos);
     document.body.appendChild(layer);
     drag.layer = layer; drag.posEl = pos; drag.scaleEl = scale;
@@ -1070,16 +1076,9 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
     }
     landAndFinish(d, true);
   }
-  /* enter edit mode WITHOUT rebuilding the grid: renderDesktop() would
-     destroy the pressed node, and Safari then fires lostpointercapture
-     for it, which used to cancel the press before any drag could start
-     (v52 regression: nothing could be dragged). Toggle classes only;
-     the pressed element, its rect and the gesture all survive. The
-     editing padding shifts the grid down, so shift the recorded press
-     origin by the same delta to keep the grab offset exact. */
+  /* Fixed controls do not change grid geometry. Preserve the pressed
+     node, original touch coordinates and current desktop scale. */
   function enterEditingInPlace(){
-    const before = press && press.el.isConnected ?
-      press.el.getBoundingClientRect() : null;
     ui.editing = true;
     document.body.classList.add('editing');
     $('#edit-done').hidden = false;
@@ -1091,12 +1090,6 @@ addEventListener('resize', () => { if ($('#app-window').hidden) fitDesktop(); })
       $('#desktop').appendChild(rst);
     }
     rst.hidden = false;
-    fitDesktop();
-    if (before && press && press.el.isConnected){
-      const after = press.el.getBoundingClientRect();
-      press.startX += after.left - before.left;
-      press.startY += after.top - before.top;
-    }
   }
   function cancelPress(){
     if (press && press.timer) clearTimeout(press.timer);
