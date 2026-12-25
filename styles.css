@@ -1234,3 +1234,69 @@ body.app-open #desktop{visibility:hidden}
 .food-dish-emoji.sheet-img{width:210px;height:250px;border-radius:22px 22px 0 0}
 .food-line-emoji.sheet-img{width:64px;height:64px;border-radius:14px;flex:none}
 .mall-form-sheet{position:absolute;inset:0}
+
+/* ---------- desktop widgets v44 ---------- */
+#desktop{overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+#desktop::-webkit-scrollbar{display:none}
+#dock{position:fixed;z-index:4}
+#edit-done{position:fixed;z-index:5}
+#desktop-widgets{max-width:520px;margin:34px auto 0;display:flex;flex-direction:column;gap:16px}
+.wg{border-radius:28px;position:relative;text-align:left;
+  box-shadow:0 14px 36px rgba(35,50,80,.16),inset 0 1px 0 rgba(255,255,255,.75);
+  border:1px solid rgba(255,255,255,.65)}
+.wg-char{padding:22px 22px 18px;color:#33383f;cursor:pointer;
+  background:linear-gradient(160deg,rgba(255,255,255,.62),rgba(226,233,242,.42));
+  backdrop-filter:blur(24px) saturate(1.5);-webkit-backdrop-filter:blur(24px) saturate(1.5)}
+.wg-spark{position:absolute;top:16px;right:20px;color:#8b96a5;font-size:15px}
+.wg-char-main{display:flex;gap:18px;align-items:center}
+.wg-char .avatar.wg-avatar{width:92px;height:92px;font-size:36px;flex:none;
+  border:2.5px solid rgba(255,255,255,.9);box-shadow:0 6px 18px rgba(35,50,80,.22);
+  background:linear-gradient(145deg,#dfe7f1,#cdd8e6);color:#5a6a7d}
+.wg-char-info{min-width:0;flex:1}
+.wg-char-name{font-size:21px;font-weight:600;color:#2c3138;display:flex;align-items:center;gap:7px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wg-ring{width:13px;height:13px;border:1.6px solid #9aa5b3;border-radius:50%;flex:none}
+.wg-kv{font-size:15.5px;color:#5d6672;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wg-os{margin:16px 0 0 auto;max-width:78%;width:fit-content;position:relative;
+  background:rgba(244,247,250,.85);border:1px solid rgba(160,172,188,.35);
+  color:#3c434c;font-size:15.5px;line-height:1.45;padding:9px 16px;border-radius:17px;
+  border-bottom-right-radius:5px;word-break:break-word}
+.wg-squares{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.wg-notif,.wg-cal{aspect-ratio:1/1.04;padding:17px 18px 14px;display:flex;flex-direction:column;overflow:hidden}
+.wg-notif{color:#e8eaed;background:linear-gradient(165deg,rgba(58,60,66,.92),rgba(34,35,40,.94));
+  backdrop-filter:blur(24px) saturate(1.2);-webkit-backdrop-filter:blur(24px) saturate(1.2);
+  border-color:rgba(255,255,255,.22)}
+.wg-nhead{display:flex;justify-content:space-between;align-items:center;
+  font-size:11.5px;letter-spacing:1.6px;color:#c9ccd2}
+.wg-redbadge{background:#ff3b30;color:#fff;font-size:12px;font-weight:600;letter-spacing:0;
+  min-width:21px;height:21px;border-radius:11px;display:grid;place-items:center;padding:0 5px}
+.wg-nbig{display:flex;align-items:flex-end;gap:10px;margin:12px 0 6px}
+.wg-pixel{height:44px;width:auto;fill:#f2f3f5}
+.wg-nbig span{font-size:15px;color:#d6d8dd;padding-bottom:3px}
+.wg-nrow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;color:#e8eaed;
+  padding:8px 0;min-height:0;border-top:1px solid rgba(255,255,255,.14);font-size:14.5px}
+.wg-nrow:active{opacity:.6}
+.wg-nicon{width:17px;height:17px;flex:none;color:#d6d8dd}
+.wg-nlabel{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wg-nnum{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#f2f3f5}
+.wg-cal{color:#3550c8;cursor:pointer;
+  background:linear-gradient(165deg,rgba(255,255,255,.78),rgba(238,242,248,.55));
+  backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop-filter:blur(24px) saturate(1.4)}
+.wg-cal-top{display:flex;justify-content:space-between;align-items:baseline}
+.wg-dday{font-size:16px;font-weight:600}
+.wg-dday small{font-weight:400;color:#8d9bd8;font-size:13px}
+.wg-doy{font-size:13px;color:#9aa7cf}
+.wg-flower{width:82px;height:auto;margin:auto;flex:none}
+.wg-cal-date{display:flex;justify-content:space-between;align-items:baseline;
+  font-size:16.5px;font-weight:500;padding-bottom:8px;border-bottom:1px solid rgba(90,110,190,.22)}
+.wg-cal-num{color:#8d9bd8;font-size:15px}
+.wg-cal-list{padding-top:7px;font-size:12.5px;color:#5a6aa8;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.wg-cal-list>div{display:flex;gap:10px;padding:1.5px 0;white-space:nowrap}
+.wg-cal-title{overflow:hidden;text-overflow:ellipsis;font-family:inherit}
+@media (max-width:380px){
+  .wg-char .avatar.wg-avatar{width:76px;height:76px}
+  .wg-kv{font-size:14px}.wg-os{font-size:14px;max-width:88%}
+  .wg-notif,.wg-cal{padding:14px 14px 11px}
+  .wg-pixel{height:36px}.wg-flower{width:66px}
+}

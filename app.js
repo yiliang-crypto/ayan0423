@@ -389,17 +389,128 @@ function render(restoreScroll){
 /* ---------- desktop ---------- */
 function iconHtml(app){
   const a = APPS[app];
-  const unread = app === 'chat' ? Object.values(state.unread).reduce((s,n) => s+n, 0) : 0;
   const custom = state.customIcons && state.customIcons[app];
   return '<button class="app-icon" data-app="' + app + '" aria-label="' + a.name + '">' +
     '<span class="glyph">' + (custom ? '<img src="' + custom + '" alt="">' : appIconSvg(app)) + '</span>' +
     '<span class="label">' + a.name + '</span>' +
-    (unread ? '<span class="badge">' + unread + '</span>' : '') + '</button>';
+    '</button>';
+}
+
+/* ---------- desktop widgets (v44) ---------- */
+function pixelNum(n){
+  const P = {'0':'111101101101111','1':'010110010010111','2':'111001111100111',
+    '3':'111001111001111','4':'101101111001001','5':'111100111001111',
+    '6':'111100111101111','7':'111001010010010','8':'111101111101111',
+    '9':'111101111001111','+':'000010111010000'};
+  const str = n > 99 ? '99+' : String(n);
+  const w = str.length * 4 - 1;
+  let rects = '';
+  [...str].forEach((ch, i) => {
+    const pat = P[ch] || P['0'];
+    for (let k = 0; k < 15; k++)
+      if (pat[k] === '1')
+        rects += '<rect x="' + (i * 4 + k % 3) + '" y="' + Math.floor(k / 3) +
+          '" width=".82" height=".82" rx=".18"/>';
+  });
+  return '<svg class="wg-pixel" viewBox="0 0 ' + w + ' 5" aria-hidden="true">' + rects + '</svg>';
+}
+function widgetCounts(){
+  let talk = 0, live = 0;
+  try { talk = talkUnreadTotal(); } catch(e){}
+  try {
+    if (liveState().accounts.length) live = liveUnreadNotif() + liveUnreadDm();
+  } catch(e){}
+  const w = worldState();
+  const sys = (Array.isArray(state.pendingEffects) ? state.pendingEffects.length : 0) +
+    (w.error || w.status === 'failed' ? 1 : 0);
+  return { talk, live, sys, total: talk + live + sys };
+}
+function desktopWidgetsHtml(){
+  const cast = (worldState().setup.castIds || []).map(charById).filter(Boolean);
+  const main = cast[0] || state.chars[0] || null;
+  const st = main ? (state.charStates[main.id] || {}) : {};
+  const story = new Date(storyNowMs());
+  const os = String(st.innerOs || '').trim().replace(/^[（(]|[）)]$/g, '');
+  const c = widgetCounts();
+  const dayMs = 86400000;
+  const storyDay = new Date(story.getFullYear(), story.getMonth(), story.getDate()).getTime();
+  const future = (state.events || [])
+    .filter(e => e.date && e.status !== 'cancelled')
+    .map(e => ({ e, t: new Date(e.date + 'T12:00').getTime() }))
+    .filter(x => !isNaN(x.t) && x.t >= storyDay)
+    .sort((a, b) => a.t - b.t);
+  const dday = future.length
+    ? Math.round((new Date(future[0].e.date + 'T12:00').setHours(0,0,0,0) - storyDay) / dayMs)
+    : null;
+  const doy = Math.floor((storyDay - new Date(story.getFullYear(), 0, 0).getTime()) / dayMs);
+  const wd = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+  const wd3 = ['sun','mon','tue','wed','thu','fri','sat'];
+  const pad = n => String(n).padStart(2, '0');
+  const flower = '<svg class="wg-flower" viewBox="0 0 90 64" fill="none" stroke="#3550c8" ' +
+    'stroke-width="2.4" stroke-linecap="round" aria-hidden="true">' +
+    '<path d="M34 60 C33 44 32 34 30 24"/><path d="M58 60 C57 48 56 42 54 34"/>' +
+    '<path d="M30 24 C22 14 12 16 14 22 C15 27 24 27 30 24 C26 12 34 6 37 12 C39 17 34 22 30 24 ' +
+    'C38 14 48 16 46 22 C44 28 35 27 30 24"/>' +
+    '<path d="M54 34 C48 27 41 29 43 33 C44 37 50 36 54 34 C51 26 57 22 59 26 C60 30 56 33 54 34 ' +
+    'C60 27 67 29 65 33 C63 37 57 36 54 34"/></svg>';
+  const notifRow = (app, page, label, n, icon) =>
+    '<button class="wg-nrow" data-widget-app="' + app + '"' +
+    (page ? ' data-widget-page="' + page + '"' : '') + '>' +
+    (icon || '<span class="wg-nicon"></span>') +
+    '<span class="wg-nlabel">' + label + '</span>' +
+    '<span class="wg-nnum">' + n + '</span></button>';
+  const talkIcon = '<svg class="wg-nicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    'stroke-width="1.8" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8c-1.2 0-2.4-.3-3.4-.7L4 20l.8-3.9A8 8 0 1 1 21 12Z"/></svg>';
+  return '<section class="wg wg-char" data-widget-app="looks" role="button" aria-label="Char 状态">' +
+      '<span class="wg-spark" aria-hidden="true">✦</span>' +
+      '<div class="wg-char-main">' +
+        (main ? avatarHtml(main, 'wg-avatar') : '<span class="avatar wg-avatar">a</span>') +
+        '<div class="wg-char-info"><div class="wg-char-name">' +
+          esc(main ? main.name : 'ayan') + ' <span class="wg-ring"></span></div>' +
+          '<div class="wg-kv">mood&nbsp;&nbsp;·&nbsp;&nbsp;' + esc(st.mood || '—') + '</div>' +
+          '<div class="wg-kv">place&nbsp;&nbsp;·&nbsp;&nbsp;' + esc(st.place || '—') + '</div>' +
+          '<div class="wg-kv">story&nbsp;&nbsp;·&nbsp;&nbsp;' + fmtTime(story.getTime()) + '</div>' +
+        '</div></div>' +
+      '<div class="wg-os">（' + esc(os || '……') + '）</div>' +
+    '</section>' +
+    '<div class="wg-squares">' +
+      '<section class="wg wg-notif" aria-label="通知">' +
+        '<div class="wg-nhead"><span>NOTIFICATION</span>' +
+        (c.total ? '<span class="wg-redbadge">' + (c.total > 99 ? '99+' : c.total) + '</span>' : '') +
+        '</div>' +
+        '<div class="wg-nbig">' + pixelNum(c.total) + '<span>unread</span></div>' +
+        notifRow('chat', '', 'Talk', c.talk, talkIcon) +
+        notifRow('feed', 'notifications', 'Live', c.live) +
+        notifRow('reality', '', '系统提示', c.sys) +
+      '</section>' +
+      '<section class="wg wg-cal" data-widget-app="calendar" role="button" aria-label="日历">' +
+        '<div class="wg-cal-top"><span class="wg-dday">' +
+          (dday == null ? 'D-—' : dday === 0 ? 'D-day' : 'D-' + dday) +
+          ' <small>days</small></span><span class="wg-doy">#' + doy + '</span></div>' +
+        flower +
+        '<div class="wg-cal-date"><span>' + wd[story.getDay()] + '</span>' +
+          '<span class="wg-cal-num">' + pad(story.getDate()) + '.' + pad(story.getMonth() + 1) + '</span></div>' +
+        '<div class="wg-cal-list">' +
+          (future.length ? future.slice(0, 2).map(x => {
+            const d = new Date(x.e.date + 'T12:00');
+            return '<div><span>' + pad(d.getMonth() + 1) + '.' + pad(d.getDate()) +
+              '&nbsp;&nbsp;' + wd3[d.getDay()] + '</span>' +
+              '<span class="wg-cal-title">' + esc(x.e.title || '') + '</span></div>';
+          }).join('') : '<div><span>no plans</span></div>') +
+        '</div>' +
+      '</section>' +
+    '</div>';
 }
 function renderDesktop(){
   $('#wallpaper').style.backgroundImage = state.wallpaper
     ? 'url(' + state.wallpaper + ')' : '';
   $('#desktop-grid').innerHTML = state.layout.desktop.map(iconHtml).join('');
+  let wg = $('#desktop-widgets');
+  if (!wg){
+    wg = document.createElement('div'); wg.id = 'desktop-widgets';
+    $('#desktop').insertBefore(wg, $('#dock'));
+  }
+  wg.innerHTML = desktopWidgetsHtml();
   $('#dock').innerHTML = state.layout.dock.map(iconHtml).join('');
   document.body.classList.toggle('editing', ui.editing);
   $('#edit-done').hidden = !ui.editing;
@@ -433,6 +544,9 @@ function renderDesktop(){
     }
     dragEl = null;
     if (icon && !moved && !ui.editing) openApp(icon.dataset.app);
+    const wgEl = !icon && e.target.closest ? e.target.closest('[data-widget-app]') : null;
+    if (wgEl && !moved && !ui.editing)
+      openApp(wgEl.dataset.widgetApp, wgEl.dataset.widgetPage || undefined);
   });
   $('#edit-done').addEventListener('click', () => { ui.editing = false; renderDesktop(); });
 })();
@@ -3617,6 +3731,7 @@ function processPendingEffects(){
   save();
   const v = currentView();
   if (v && ['feed','chat','looks'].includes(v.app)) render(true);
+  if (!v) renderDesktop();
 }
 /* 世界 API = 环境导演：统一维护每个角色的地点/心情/身体/活动（Looks），
    并决定现实之后分开时角色是否发 Talk/Live（延时投递，避免在一起玩手机）。
@@ -3643,7 +3758,7 @@ async function worldTick(reason, force){
     const cur = ids.map(id => {
       const st = state.charStates[id] || {};
       return { personId: id, name: personName(id), place: st.place || '', mood: st.mood || '',
-        body: st.body || '', activity: st.activity || '' };
+        body: st.body || '', activity: st.activity || '', innerOs: st.innerOs || '' };
     });
     const prompt = '你是 ayan 的世界环境导演，只维护环境状态，不演剧情、不替任何人说话。\n' +
       '当前真实时间：' + new Date().toLocaleString('zh-CN') + '。触发原因：' + reason + '。\n' +
@@ -3653,9 +3768,9 @@ async function worldTick(reason, force){
       (recentTalk ? '最近 Talk：\n' + recentTalk + '\n' : '') +
       '手机上最近的事：' + JSON.stringify(crossAppContext(ids)) + '\n' +
       '请根据时间流逝、作息、剧情与聊天，更新每个角色此刻的状态。只输出一个 JSON 对象，不要 Markdown：\n' +
-      '{"states":[{"personId":"原样ID","place":"只写地点名，不要带时间词","mood":"心情，短","body":"身体状况，短","activity":"正在做什么，短"}],' +
+      '{"states":[{"personId":"原样ID","place":"只写地点名，不要带时间词","mood":"心情，短","body":"身体状况，短","activity":"正在做什么，短","innerOs":"此刻心里一闪而过的念头，第一人称，≤30字"}],' +
       '"effects":[{"personId":"ID","type":"talk或live","text":"内容"}]}\n' +
-      '规则：states 必须覆盖全部角色，mood/body 不得填未知；与 User 在一起时 activity 写与 User 相关的事；' +
+      '规则：states 必须覆盖全部角色，mood/body 不得填未知；innerOs 是没说出口的内心独白（不是台词、不对 User 说话），贴合性格与当下处境；与 User 在一起时 activity 写与 User 相关的事；' +
       'effects 只在触发原因为现实剧情结束、且角色分开后自然会发时才给（talk≤40字私信口吻，live≤120字公开帖子不泄露私密细节），' +
       '其余情况 effects 填 []。严格按角色性格，禁止 OOC。';
     const raw = await callAI('world', null, prompt, '你只输出协议 JSON，不输出解释。');
@@ -3670,6 +3785,8 @@ async function worldTick(reason, force){
         mood: String(st.mood || '').slice(0, 30),
         body: String(st.body || '').slice(0, 30),
         activity: String(st.activity || '').slice(0, 60),
+        innerOs: String(st.innerOs || '').trim().slice(0, 30) ||
+          (state.charStates[st.personId] || {}).innerOs || '',
         updatedAt: now() });
       changed = true;
     }
@@ -3688,6 +3805,7 @@ async function worldTick(reason, force){
     save();
     const v = currentView();
     if (changed && v && v.app === 'looks') render(true);
+    if (changed && !v) renderDesktop();
     return changed;
   } catch(e){ return false; }
   finally { worldTickBusy = false; }
