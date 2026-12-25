@@ -502,7 +502,12 @@ function desktopWidgetsMap(){
 /* unified desktop grid order (v46): icons 1x1 + widgets in same grid layer */
 const WIDGET_IDS = ['widget:char','widget:notice','widget:calendar'];
 function defaultDesktopOrder(desktop){
-  return (desktop || []).filter(a => APPS[a]).concat(WIDGET_IDS);
+  /* 定版初始排布（2026-12-25 欧尼截图）：Char长条置顶，通知左、
+     Live/MALL/饭点/相册右，日历/设置左、日历组件右下 */
+  const fixed = ['widget:char','widget:notice','feed','shop','food','album',
+    'calendar','settings','widget:calendar'];
+  const extra = (desktop || []).filter(a => APPS[a] && !fixed.includes(a));
+  return fixed.concat(extra);
 }
 function normalizeDesktopOrder(order, desktop, dock){
   const dockSet = new Set(dock || []);
