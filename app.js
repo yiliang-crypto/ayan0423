@@ -529,7 +529,9 @@ function normalizeDesktopOrder(order, desktop, dock){
 function ensureDesktopOrder(){
   const L = state.layout;
   L.dock = dedupeIds(L.dock).filter(a => APPS[a]).slice(0, 4);
-  L.desktopOrder = normalizeDesktopOrder(L.desktopOrder, L.desktop, L.dock);
+  L.desktopOrder = normalizeDesktopOrder(
+    Array.isArray(L.desktopOrder) && L.desktopOrder.length ? L.desktopOrder : defaultDesktopOrder(L.desktop),
+    L.desktop, L.dock);
   L.desktop = L.desktopOrder.filter(id => APPS[id]);
   delete L.widgetPos;
   return L.desktopOrder;
