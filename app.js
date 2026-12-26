@@ -910,7 +910,7 @@ function desktopWidgetsMap(){
         '<div class="wg-nbig">' + pixelNum(c.total) + '<span>unread</span></div>' +
         notifRow('chat', '', 'Talk', c.talk, talkIcon) +
         notifRow('feed', 'notifications', 'Live', c.live) +
-        notifRow('reality', '', '系统提示', c.sys) +
+        notifRow('settings', 'apilog', '系统提示', c.sys) +
       '</section>',
     'widget:calendar': '<section class="wg wg-cal desk-span-sq" data-desk-id="widget:calendar" data-widget="cal" data-widget-app="calendar" role="button" aria-label="日历">' +
         '<div class="wg-cal-top"><span class="wg-dday">' +
