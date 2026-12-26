@@ -195,16 +195,37 @@ const DB = {
     rq.onsuccess = () => res(rq.result ?? null); rq.onerror = () => res(null);
   });},
   set(key, val){ return new Promise(res => {
-    if (!DB.db){ try{ localStorage.setItem(key, val); }catch(e){} return res(); }
-    const tx = DB.db.transaction('kv','readwrite');
-    tx.objectStore('kv').put(val, key);
-    tx.oncomplete = () => res(); tx.onerror = () => res();
+    if (!DB.db){ try{ localStorage.setItem(key, val); return res(true); }
+      catch(e){ return res(false); } }
+    try {
+      const tx = DB.db.transaction('kv','readwrite');
+      tx.objectStore('kv').put(val, key);
+      tx.oncomplete = () => res(true); tx.onerror = () => res(false);
+      tx.onabort = () => res(false);
+    } catch(e){ res(false); }
   });}
 };
 let saveTimer = null;
+let lastSaveFailAt = 0;
 function save(){
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => DB.set('ayan-state-v1', JSON.stringify(state)), 150);
+  saveTimer = setTimeout(async () => {
+    const okSaved = await DB.set('ayan-state-v1', JSON.stringify(state));
+    if (!okSaved && now() - lastSaveFailAt > 60000){
+      lastSaveFailAt = now();
+      try {
+        const rec = beginLog({ source: '设置', task: 'local.save',
+          taskLabel: '本地保存', sent: false,
+          errorInfo: { code: 'SAVE_FAILED' } });
+        if (rec){
+          updateLog(rec.logId, { status: 'failed', stage: 'save',
+            error: explainError({ code: 'SAVE_FAILED' }),
+            impact: '最新进度没能保存到本机，请先检查可用存储空间。' });
+          logNotice('没能保存到本机，请检查存储空间。', rec.logId, rec.traceId);
+        }
+      } catch(e){ /* 日志失败不阻断业务 */ }
+    }
+  }, 150);
 }
 async function loadState(){
   await DB.open();
@@ -235,11 +256,420 @@ function setKey(scope, key, remember){
   (remember ? localStorage : sessionStorage).setItem('ayan-key-' + scope, key);
 }
 
+/* ================= 接口日志 (v58) =================
+   只存本机 localStorage（不进 state/备份/书导出/角色记忆），按世界隔离展示。
+   纯函数在 LOG_PURE 标记内，供 tests/logs.test.js 抽取验证。 */
+/* LOG_PURE_START */
+const LOG_SECRET_KEY = /^(authorization|cookie|set-cookie|x-api-key|api[-_]?key|apikey|access[-_]?token|refresh[-_]?token|token|secret|password|passwd|signature|sig|key)$/i;
+function redactText(s){
+  return String(s == null ? '' : s)
+    .replace(/Bearer\s+[A-Za-z0-9._\-~+/=]+/gi, 'Bearer [已脱敏]')
+    .replace(/\bsk-[A-Za-z0-9_\-]{8,}/g, '[已脱敏]')
+    .replace(/([?&](?:api[-_]?key|access[-_]?token|token|key|signature|sig)=)[^&\s"']+/gi, '$1[已脱敏]')
+    .replace(/("(?:authorization|cookie|x-api-key|api[-_]?key|access[-_]?token|token|secret|password)"\s*:\s*")[^"]*(")/gi, '$1[已脱敏]$2');
+}
+function redactUrl(u){
+  try {
+    const url = new URL(String(u || ''));
+    [...url.searchParams.keys()].forEach(k => {
+      if (/key|token|secret|signature|sig|password|auth/i.test(k)) url.searchParams.set(k, '[已脱敏]');
+    });
+    url.username = ''; url.password = '';
+    return url.toString();
+  } catch(e){ return redactText(u); }
+}
+function redactValue(v, depth){
+  depth = depth || 0;
+  if (depth > 8) return '[过深已省略]';
+  if (typeof v === 'string'){
+    if (/^data:(image|audio|video)\//i.test(v))
+      return '[附件 ' + v.slice(5, v.indexOf(';') > 0 ? v.indexOf(';') : 20) +
+        '，约 ' + Math.round(v.length * 3 / 4 / 1024) + ' KB，未保存原文]';
+    return redactText(v);
+  }
+  if (Array.isArray(v)) return v.slice(0, 200).map(x => redactValue(x, depth + 1));
+  if (v && typeof v === 'object'){
+    const out = {};
+    for (const [k, val] of Object.entries(v)){
+      if (LOG_SECRET_KEY.test(k)) out[k] = '[已脱敏]';
+      else if (/^(image_url|image|audio|video)$/i.test(k) && typeof val === 'string' && val.length > 300)
+        out[k] = redactValue(val, depth + 1);
+      else out[k] = redactValue(val, depth + 1);
+    }
+    return out;
+  }
+  return v;
+}
+function logNum(v){
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+/* 用量统一映射：同义字段只取一个，绝不相加；总量优先服务商原值 */
+function mapUsage(data){
+  const u = (data && (data.usage || data.usageMetadata ||
+    (data.response && data.response.usage) || data.tokenUsage)) || null;
+  if (!u || typeof u !== 'object')
+    return { inputTokens: null, outputTokens: null, totalTokens: null,
+      cachedTokens: null, reasoningTokens: null, source: 'none', raw: null, mismatch: false };
+  const pick = (...keys) => {
+    for (const k of keys){ const n = logNum(u[k]); if (n != null) return n; }
+    return null;
+  };
+  const input = pick('input_tokens', 'prompt_tokens', 'promptTokenCount', 'inputTokenCount');
+  const output = pick('output_tokens', 'completion_tokens', 'candidatesTokenCount', 'outputTokenCount');
+  let total = pick('total_tokens', 'totalTokenCount', 'total');
+  const det = u.prompt_tokens_details || u.input_tokens_details || {};
+  const odet = u.completion_tokens_details || u.output_tokens_details || {};
+  const cached = logNum(det.cached_tokens) ?? pick('cachedContentTokenCount', 'cache_read_input_tokens', 'cached_tokens');
+  const reasoning = logNum(odet.reasoning_tokens) ?? pick('thoughtsTokenCount', 'reasoning_tokens');
+  let source = 'provider', mismatch = false;
+  if (total == null && input != null && output != null){
+    total = input + output; source = 'computed';
+  } else if (total != null && input != null && output != null && total !== input + output){
+    mismatch = true; /* 服务商口径含其他用量，保留原值不改 */
+  }
+  if (input == null && output == null && total == null) source = 'none';
+  return { inputTokens: input, outputTokens: output, totalTokens: total,
+    cachedTokens: cached, reasoningTokens: reasoning, source,
+    raw: redactValue(u), mismatch };
+}
+/* 流式累计快照只取最后有效用量；增量事件由调用方先合并，禁止逐片段相加 */
+function mergeStreamUsage(prev, next){
+  if (!next || next.source === 'none') return prev || next;
+  return next;
+}
+function sumUsage(logs){
+  const s = { count: 0, failed: 0, inputKnown: 0, outputKnown: 0, totalKnown: 0,
+    inputUnknown: 0, outputUnknown: 0, unknownUsage: 0, notSent: 0 };
+  for (const l of logs || []){
+    s.count++;
+    if (l.status === 'failed') s.failed++;
+    if (l.sent === false){ s.notSent++; continue; } /* 未调用 · 0 Token */
+    const u = l.usage || {};
+    if (u.inputTokens != null) s.inputKnown += u.inputTokens; else s.inputUnknown++;
+    if (u.outputTokens != null) s.outputKnown += u.outputTokens; else s.outputUnknown++;
+    if (u.totalTokens != null) s.totalKnown += u.totalTokens; else s.unknownUsage++;
+  }
+  return s;
+}
+function explainError(inp){
+  inp = inp || {};
+  const msg = String(inp.providerMessage || inp.message || '');
+  const code = String(inp.providerCode || inp.code || '');
+  const hay = (code + ' ' + msg).toLowerCase();
+  const st = inp.httpStatus || null;
+  const R = (summary, cause, suggestion, certainty, stage, c) =>
+    ({ summary, cause, suggestion, certainty, stage: stage || inp.stage || 'request',
+       code: c || code || '' });
+  if (inp.cancelled || code === 'USER_CANCELLED')
+    return R('你已取消本次请求。', '请求由你主动取消，未知用量仍显示未返回。',
+      '需要时重新发送即可。', 'confirmed', 'cancelled', 'USER_CANCELLED');
+  if (inp.notSent || code === 'NOT_SENT' || code === 'NO_MODEL' || code === 'NO_CONFIG'){
+    if (/model|模型/.test(hay) || code === 'NO_MODEL')
+      return R('还没选择模型，请求未发出。', '本地检查发现模型未设置。',
+        '请先到 API 设置中选择模型。', 'confirmed', 'config', 'NO_MODEL');
+    return R('接口配置不完整，请求未发出。', '本地检查未通过，请求没有发到服务商。',
+      '请先到 API 设置中补全接口地址与模型。', 'confirmed', 'config', 'NOT_SENT');
+  }
+  if (code === 'TALK_TEXT_TOO_LONG' || (inp.actual != null && inp.limit != null && inp.actual > inp.limit)){
+    const nth = inp.index != null ? '第 ' + (inp.index + 1) + ' 条消息' : '角色的一条消息';
+    return R('角色的一条消息过长，未通过检查。',
+      nth + '有 ' + inp.actual + ' 字，超过 ' + inp.limit + ' 字限制。',
+      '可重新生成更短的回复。', 'confirmed', 'validate', 'TALK_TEXT_TOO_LONG');
+  }
+  if (code === 'SAVE_FAILED' || inp.stage === 'save')
+    return R('已收到回复，但没能保存到本机。', '本地保存失败，回复没有写入存档。',
+      '请先检查可用存储空间，再重试。', 'confirmed', 'save', 'SAVE_FAILED');
+  if (/insufficient_quota|quota|billing|credit|余额|额度|欠费/.test(hay))
+    return R('当前 API 额度已用完。', '服务商明确提示额度或余额不足。',
+      '请检查服务商的用量和额度。', 'confirmed', 'request', code || 'QUOTA');
+  if (/context_length|context length|maximum context|too many tokens|上下文.*(超|长)|内容太长|超过.*上限/.test(hay) && st !== 200)
+    return R('本次发送的内容太长，超过了模型上限。', '服务商明确提示上下文超限。',
+      '可减少历史消息或世界书条目。', 'confirmed', 'request', code || 'CONTEXT_TOO_LONG');
+  if (/rate_limit|rate limit|too many requests|频率|限流/.test(hay) || st === 429){
+    const wait = inp.retryAfterSec ? '约 ' + inp.retryAfterSec + ' 秒后可重试。' : '';
+    return R('请求太频繁，请稍后再试。' + wait,
+      st === 429 && !/rate|频率|限流/.test(hay)
+        ? '接口返回 429，可能是频率限制，接口未说明具体原因。'
+        : '服务商明确提示频率限制。',
+      wait ? '等提示的时间过去再重试。' : '稍等一会儿再重试。',
+      /rate|频率|限流/.test(hay) ? 'confirmed' : 'possible', 'request', code || 'RATE_LIMIT');
+  }
+  if (st === 401 || /invalid.*(api.?key|key)|incorrect api key|密钥无效|unauthorized/.test(hay)){
+    const sure = /invalid|incorrect|密钥/.test(hay);
+    return R(sure ? 'API 密钥无效。' : '接口拒绝了这次请求（401）。',
+      sure ? '服务商明确提示密钥无效。' : '可能是密钥无效或未填写，接口未说明具体原因。',
+      '请检查密钥是否复制完整或已失效。', sure ? 'confirmed' : 'possible', 'request', code || 'UNAUTHORIZED');
+  }
+  if (st === 403 || /permission|forbidden|无.*权限|not allowed/.test(hay)){
+    const sure = /permission|权限|not allowed|model/.test(hay);
+    return R(sure ? '当前账号没有这个模型的使用权限。' : '接口拒绝访问（403）。',
+      sure ? '服务商明确提示无模型权限。' : '可能是账号权限或地区限制，接口未说明具体原因。',
+      '请换用可用模型，或检查账号权限。', sure ? 'confirmed' : 'possible', 'request', code || 'FORBIDDEN');
+  }
+  if (st === 404)
+    return R('找不到请求的资源（404）。', '接口未提供具体原因，可能是地址或模型名称不对。',
+      '请核对接口地址和模型名称。', 'possible', 'request', code || 'NOT_FOUND');
+  if (inp.timeout || code === 'TIMEOUT' || /timed? ?out|超时/.test(hay))
+    return R('等待回复超时。', '暂时无法确认服务商是否已处理这次请求。',
+      '稍后重试；若已产生用量，日志会如实记录。', 'possible', 'request', 'TIMEOUT');
+  if (inp.network || code === 'NETWORK' || (!st && /failed to fetch|network|load failed|cors|连接/.test(hay)))
+    return R('没能连接到接口。', '无法取得 HTTP 状态，可能是网络、接口地址或浏览器访问限制（CORS）。',
+      '请先在 API 设置中测试连接。', 'possible', 'connect', 'NETWORK');
+  if (st >= 500)
+    return R('接口服务暂时出错（' + st + '）。', '服务商服务端异常。',
+      '请稍后再试。', 'confirmed', 'request', code || 'SERVER_ERROR');
+  if (inp.finishReason === 'length' || code === 'FINISH_LENGTH')
+    return R('回复达到长度上限，内容未生成完整。', '接口明确以长度上限结束。',
+      '可提高输出上限或缩短本次任务。', 'confirmed', 'parse', 'FINISH_LENGTH');
+  if (code === 'BAD_JSON' || inp.stage === 'parse' || /json|解析|格式/.test(hay))
+    return R('已收到回复，但格式不完整或不符合要求，应用无法读取。',
+      '回复内容未通过本地格式解析。', '可重试一次；反复出现请换模型或检查预设。',
+      'confirmed', 'parse', code || 'BAD_JSON');
+  if (inp.stage === 'validate')
+    return R('回复未通过应用检查。', msg ? '校验结果：' + msg : '回复不符合本次任务的格式要求。',
+      '可重新生成。', 'confirmed', 'validate', code || 'VALIDATE_FAILED');
+  if (code === 'EMPTY_RESPONSE')
+    return R('接口没有返回内容。', '响应为空，无法确认服务商是否已处理。',
+      '稍后重试。', 'possible', 'parse', 'EMPTY_RESPONSE');
+  return R('这次请求没有完成，暂时无法确定原因。',
+    st ? '接口返回 ' + st + '，未说明具体原因。' : '接口未说明具体原因。',
+    '可展开技术详情查看原始提示。', 'unknown', inp.stage || 'request', code || 'UNKNOWN');
+}
+function pruneLogs(logs, opts, nowMs){
+  opts = opts || {};
+  const days = opts.retentionDays == null ? 7 : opts.retentionDays;
+  const max = opts.maxCount == null ? 500 : opts.maxCount;
+  let out = (logs || []).slice().sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+  if (days > 0) out = out.filter(l => (l.startedAt || 0) >= nowMs - days * 86400000 ||
+    l.status === 'running');
+  if (max > 0) out = out.slice(0, max);
+  return out;
+}
+function queryLogs(logs, f, nowMs){
+  f = f || {};
+  const q = String(f.q || '').trim().toLowerCase();
+  const dayStart = new Date(nowMs); dayStart.setHours(0, 0, 0, 0);
+  return (logs || []).filter(l => {
+    if (f.range === 'today' && l.startedAt < dayStart.getTime()) return false;
+    if (f.range === '7d' && l.startedAt < nowMs - 7 * 86400000) return false;
+    if (f.worldId && l.worldId !== f.worldId) return false;
+    if (f.source && l.source !== f.source) return false;
+    if (f.task && l.task !== f.task) return false;
+    if (f.model && l.model !== f.model) return false;
+    if (f.status && l.status !== f.status) return false;
+    if (q){
+      const hay = [l.logId, l.traceId, l.task, l.taskLabel, l.source,
+        l.error && l.error.code, l.providerCode, l.model].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+}
+/* 同 trace 分组：重试后成功 / 任务汇总（父任务本身不计数） */
+function traceSummary(logs){
+  const list = (logs || []).slice().sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
+  const last = list[list.length - 1];
+  const firstFail = list.find(l => l.status === 'failed');
+  return { attempts: list.length, lastStatus: last ? last.status : null,
+    retrySucceeded: !!(firstFail && last && last.status === 'success' && list.length > 1),
+    firstFailure: firstFail || null, usage: sumUsage(list) };
+}
+/* LOG_PURE_END */
+
+const LOG_STORE_KEY = 'ayan-api-logs-v1';
+const LOG_SET_KEY = 'ayan-api-log-settings-v1';
+let apiLogsCache = null;
+function logSettings(){
+  try {
+    return Object.assign({ recordBody: true, retentionDays: 7, maxCount: 500, noticeSeen: false },
+      JSON.parse(localStorage.getItem(LOG_SET_KEY) || '{}'));
+  } catch(e){ return { recordBody: true, retentionDays: 7, maxCount: 500, noticeSeen: false }; }
+}
+function saveLogSettings(s){
+  try { localStorage.setItem(LOG_SET_KEY, JSON.stringify(s)); } catch(e){}
+}
+function loadApiLogs(){
+  if (apiLogsCache) return apiLogsCache;
+  try { apiLogsCache = JSON.parse(localStorage.getItem(LOG_STORE_KEY) || '[]'); }
+  catch(e){ apiLogsCache = []; }
+  if (!Array.isArray(apiLogsCache)) apiLogsCache = [];
+  /* 上次会话未结束的请求标记已中断，不重复记账 */
+  let dirty = false;
+  apiLogsCache.forEach(l => {
+    if (l.status === 'running'){ l.status = 'interrupted'; l.stage = l.stage || 'request';
+      l.error = l.error || explainError({ code: 'INTERRUPTED', stage: 'request',
+        message: '应用关闭或刷新时请求尚未完成' });
+      if (!l.error.summary || l.error.code === 'UNKNOWN')
+        l.error = { code: 'INTERRUPTED', summary: '请求已中断。',
+          cause: '应用关闭或刷新时请求尚未完成，无法确认服务商是否已处理。',
+          suggestion: '需要时重新发送。', certainty: 'possible', stage: 'request' };
+      dirty = true; }
+  });
+  apiLogsCache = pruneLogs(apiLogsCache, logSettings(), now());
+  if (dirty) persistApiLogs();
+  return apiLogsCache;
+}
+function persistApiLogs(){
+  try {
+    localStorage.setItem(LOG_STORE_KEY, JSON.stringify(apiLogsCache || []));
+  } catch(e){
+    /* 容量不足优先清旧正文，绝不挤占正式存档（独立 key） */
+    try {
+      const list = (apiLogsCache || []).slice(0, 100).map(l =>
+        Object.assign({}, l, { requestSegments: undefined, requestJson: undefined,
+          responseText: undefined, parsed: undefined, written: undefined, bodyDropped: true }));
+      apiLogsCache = list;
+      localStorage.setItem(LOG_STORE_KEY, JSON.stringify(list));
+    } catch(e2){ /* 日志失败不阻断业务 */ }
+  }
+}
+function currentWorldId(){
+  try {
+    const w = worldState();
+    if (w && w.id) return w.id;
+  } catch(e){}
+  return state.activeBookId || 'default';
+}
+function currentWorldName(){
+  try {
+    const b = activeBook();
+    if (b && b.title) return b.title;
+  } catch(e){}
+  return '当前世界';
+}
+function truncateBody(s, max){
+  s = String(s == null ? '' : s);
+  max = max || 30000;
+  if (s.length <= max) return { text: s, truncated: false };
+  return { text: s.slice(0, max), truncated: true, fullLength: s.length };
+}
+function beginLog(meta){
+  try {
+    meta = meta || {};
+    const settings = logSettings();
+    const rec = {
+      logId: C.uid('log'), traceId: meta.traceId || C.uid('trace'),
+      worldId: meta.worldId || currentWorldId(), worldName: meta.worldName || currentWorldName(),
+      attempt: meta.attempt || 1,
+      source: meta.source || 'AI', task: meta.task || 'ai.call',
+      taskLabel: meta.taskLabel || meta.task || 'AI 请求',
+      model: meta.model || '', provider: meta.provider || '',
+      endpoint: meta.endpoint ? redactUrl(meta.endpoint) : '',
+      startedAt: now(), endedAt: null, durationMs: null,
+      stream: !!meta.stream, sent: meta.sent !== false,
+      httpStatus: null, status: meta.sent === false ? 'not_sent' : 'running',
+      stage: meta.sent === false ? 'config' : 'request', lastStage: 'created',
+      finishReason: '', providerCode: '', providerRequestId: '', retryAfterSec: null,
+      usage: { inputTokens: null, outputTokens: null, totalTokens: null,
+        cachedTokens: null, reasoningTokens: null, source: 'none', raw: null, mismatch: false },
+      error: null, writeResult: 'unknown', impact: '',
+      recordBody: settings.recordBody !== false };
+    if (meta.sent === false){
+      rec.endedAt = rec.startedAt; rec.durationMs = 0;
+      rec.error = explainError(Object.assign({ notSent: true }, meta.errorInfo || {}));
+      rec.writeResult = 'not_saved';
+      rec.impact = '请求未发出，没有写入任何内容。';
+    }
+    const list = loadApiLogs();
+    list.unshift(rec);
+    apiLogsCache = pruneLogs(list, settings, now());
+    persistApiLogs();
+    return rec;
+  } catch(e){ return null; }
+}
+function updateLog(logId, patch){
+  try {
+    if (!logId) return null;
+    const rec = loadApiLogs().find(l => l.logId === logId);
+    if (!rec) return null;
+    Object.assign(rec, patch || {});
+    persistApiLogs();
+    return rec;
+  } catch(e){ return null; }
+}
+function finishLog(logId, patch){
+  try {
+    const rec = loadApiLogs().find(l => l.logId === logId);
+    if (!rec) return null;
+    Object.assign(rec, patch || {});
+    if (!rec.endedAt) rec.endedAt = now();
+    rec.durationMs = Math.max(0, rec.endedAt - rec.startedAt);
+    apiLogsCache = pruneLogs(loadApiLogs(), logSettings(), now());
+    persistApiLogs();
+    const v = currentView();
+    if (v && v.app === 'settings' && (v.page === 'apilog' || v.page === 'apilogDetail')) render(true);
+    return rec;
+  } catch(e){ return null; }
+}
+/* 应用层校验/写入结果回填：HTTP 成功但校验失败 = 应用处理失败 */
+function annotateLog(logRef, patch){
+  try {
+    const id = logRef && (logRef.logId || logRef);
+    if (!id) return null;
+    return finishLog(id, patch);
+  } catch(e){ return null; }
+}
+function getLog(logId){ return loadApiLogs().find(l => l.logId === logId) || null; }
+function deleteLog(logId){
+  apiLogsCache = loadApiLogs().filter(l => l.logId !== logId);
+  persistApiLogs();
+}
+function clearApiLogs(){ apiLogsCache = []; persistApiLogs(); }
+function logNotice(summary, logId, traceId){
+  toast(summary, logId ? { logId, traceId } : null);
+}
+let logReturnCtx = null;
+function openLogDetail(logId, traceId){
+  const v = currentView();
+  if (v && v.app === 'settings' && v.page === 'apilog'){
+    push('apilogDetail', { logId, traceId: traceId || '' });
+    return;
+  }
+  const sc = $('.scroll');
+  logReturnCtx = {
+    stack: JSON.parse(JSON.stringify(navStack || [])),
+    scrollTop: sc ? sc.scrollTop : 0,
+    wasOpen: !$('#app-window').hidden };
+  navStack = [{ app: 'settings', page: 'apilogDetail', params: { logId, traceId: traceId || '' } }];
+  const win = $('#app-window');
+  win.hidden = false;
+  document.body.classList.add('app-open');
+  render();
+}
+function closeLogDetailToOrigin(){
+  const ctx = logReturnCtx; logReturnCtx = null;
+  if (!ctx || !ctx.wasOpen || !ctx.stack.length){
+    navStack = [];
+    const win = $('#app-window');
+    document.body.classList.remove('app-open');
+    win.hidden = true;
+    renderDesktop();
+    return;
+  }
+  navStack = ctx.stack;
+  render(true);
+  const sc = $('.scroll');
+  if (sc) sc.scrollTop = ctx.scrollTop || 0;
+}
+
 /* ---------- UI primitives ---------- */
 let toastTimer = null;
-function toast(msg){
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 2600);
+function toast(msg, opts){
+  const t = $('#toast');
+  if (opts && opts.logId){
+    t.innerHTML = '<span>' + esc(msg) + '</span>' +
+      '<button class="toast-detail" data-act="log-open" data-arg="' + esc(opts.logId) +
+      '" data-trace="' + esc(opts.traceId || '') + '">查看详情</button>';
+    t.classList.add('has-detail');
+  } else {
+    t.textContent = msg;
+    t.classList.remove('has-detail');
+  }
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.hidden = true, opts && opts.logId ? 6000 : 2600);
 }
 function sheet(html){
   $('#sheet-root').innerHTML = '<div class="sheet-backdrop" data-act="sheet-bg"><div class="sheet" role="dialog">' +
@@ -1360,13 +1790,25 @@ function visibleHistory(charId, limit){
   const sum = (state.summaries[charId] || []).slice(-1).map(s => '[此前摘要] ' + s.text);
   return sum.concat(evs, lines).join('\n');
 }
+function segmentSourceOf(identifier){
+  const id = String(identifier || '');
+  if (/world/i.test(id)) return '世界书';
+  if (/char/i.test(id)) return '角色卡';
+  if (/persona|user/i.test(id)) return 'User 卡';
+  if (/history|chat/i.test(id)) return '记忆摘要与近期对话';
+  return '预设';
+}
 function buildMessages(kind, charId, userText, extraSystem){
   if (kind === 'world'){
     /* 世界生成走纯 JSON 通道：不带酒馆预设/世界书/剧情指令，避免模型切回扮演模式 */
-    const msgs = [];
-    if (extraSystem) msgs.push({ role: 'system', content: extraSystem });
-    if (userText != null) msgs.push({ role: 'user', content: userText });
-    return { msgs, preset: { temperature: 0.7 } };
+    const msgs = [], segments = [];
+    if (extraSystem){ msgs.push({ role: 'system', content: extraSystem });
+      segments.push({ source: '应用指令', role: 'system', content: extraSystem }); }
+    if (userText != null){ msgs.push({ role: 'user', content: userText });
+      segments.push({ source: '当前输入（任务数据）', role: 'user', content: userText }); }
+    segments.push({ source: '世界书 / 预设 / 角色卡', role: '—', content: '',
+      note: '世界生成走纯 JSON 通道，本次未发送' });
+    return { msgs, preset: { temperature: 0.7 }, segments, meta: { channel: 'world-json' } };
   }
   const preset = state.presets.find(p => p.id === state.presetFor[kind]) || state.presets[0];
   const historyText = charId ? visibleHistory(charId) : '';
@@ -1378,40 +1820,181 @@ function buildMessages(kind, charId, userText, extraSystem){
     worldinfo, history: historyText,
     time: new Date().toLocaleString('zh-CN', { weekday:'long', hour:'2-digit', minute:'2-digit' }) };
   let msgs = C.assemblePreset(preset, ctx);
-  if (!msgs.length) msgs = [{ role:'system', content: ctx.charCard + '\n' + ctx.userCard + '\n' + worldinfo }];
-  if (extraSystem) msgs.push({ role:'system', content: extraSystem });
-  msgs.push({ role:'system', content:
-    '若本轮明确达成约定、完成礼物交接、或角色位置变化，可在回复末尾附一个 ```ayan-events 代码块，' +
+  const segments = msgs.map(m => ({ source: segmentSourceOf(m.identifier),
+    role: m.role, identifier: m.identifier || '', content: m.content }));
+  if (!msgs.length){
+    const c = ctx.charCard + '\n' + ctx.userCard + '\n' + worldinfo;
+    msgs = [{ role:'system', content: c }];
+    segments.push({ source: '角色卡 / User 卡 / 世界书', role: 'system', content: c });
+  }
+  if (!hits.length)
+    segments.push({ source: '世界书', role: '—', content: '', note: '本次未命中任何词条，未发送' });
+  if (extraSystem){ msgs.push({ role:'system', content: extraSystem });
+    segments.push({ source: '应用指令（含场景 / GM，如有）', role: 'system', content: extraSystem }); }
+  const fmt = '若本轮明确达成约定、完成礼物交接、或角色位置变化，可在回复末尾附一个 ```ayan-events 代码块，' +
     '内容为 JSON 数组，元素如 {"type":"appointment","date":"2026-12-24","time":"18:30","place":"弘大站3号口","title":"一起吃饭"}、' +
     '{"type":"gift_received","item":"围巾","note":"赠言"}、{"type":"location","place":"弘大","mood":"开心","activity":"散步"}、' +
     '{"type":"talk_message","charId":"角色ID","text":"到楼下了，带把伞"}（仅当剧情明确写出角色用 Talk 发了这条消息原文时；只是想发、删掉、当面说话不要写）、' +
     '{"type":"snap","charId":"角色ID","scene":"画面描述","caption":"配文"}（剧情中角色顺手发了快拍时偶尔写，不要每段都发）。' +
-    '只是提议、口头承诺或尚未发生的事不要写入。不要在正文里提及这个代码块。' });
-  if (userText != null) msgs.push({ role:'user', content: userText });
-  return { msgs, preset };
+    '只是提议、口头承诺或尚未发生的事不要写入。不要在正文里提及这个代码块。';
+  msgs.push({ role:'system', content: fmt });
+  segments.push({ source: '输出格式约束', role: 'system', content: fmt });
+  if (userText != null){ msgs.push({ role:'user', content: userText });
+    segments.push({ source: '当前输入', role: 'user', content: userText }); }
+  return { msgs, preset, segments,
+    meta: { presetName: preset && preset.name, worldbookHits: hits.length } };
 }
-async function callAI(kind, charId, userText, extraSystem){
+function logMetaFor(kind, opts){
+  opts = opts || {};
+  const byKind = { chat: ['Talk', 'talk.reply', '单聊回复'],
+    reality: ['现实', 'reality.turn', '主线剧情'],
+    world: ['现实', 'world.task', '世界生成'] };
+  const d = byKind[kind] || ['AI', 'ai.call', 'AI 请求'];
+  return { source: opts.source || d[0], task: opts.task || d[1],
+    taskLabel: opts.taskLabel || d[2], traceId: opts.traceId,
+    attempt: opts.attempt || 1 };
+}
+function providerHost(base){
+  try { return new URL(base).host; } catch(e){ return ''; }
+}
+async function callAI(kind, charId, userText, extraSystem, opts){
+  opts = opts || {};
   const cfg = apiConfig(kind);
-  if (!cfg.base || !cfg.model) throw new Error('尚未配置 API 地址或模型');
-  const { msgs, preset } = buildMessages(kind, charId, userText, extraSystem);
+  const meta = logMetaFor(kind, opts);
+  if (!cfg.base || !cfg.model){
+    const rec = beginLog(Object.assign({}, meta, { sent: false,
+      model: cfg.model || '', provider: providerHost(cfg.base),
+      endpoint: cfg.base || '',
+      errorInfo: { code: !cfg.model ? 'NO_MODEL' : 'NOT_SENT',
+        message: !cfg.model ? '模型未设置' : '接口地址未设置' } }));
+    if (opts.logRef && rec){ opts.logRef.logId = rec.logId; opts.logRef.traceId = rec.traceId; }
+    const err = new Error('尚未配置 API 地址或模型');
+    if (rec){ err.logId = rec.logId; err.traceId = rec.traceId;
+      err.summary = rec.error.summary; }
+    throw err;
+  }
+  const { msgs, preset, segments } = buildMessages(kind, charId, userText, extraSystem);
   const url = cfg.base.replace(/\/+$/, '') + (cfg.base.includes('/chat/completions') ? '' : '/chat/completions');
-  let res;
+  const bodyObj = { model: cfg.model, messages: msgs.map(m => ({ role:m.role, content:m.content })),
+    temperature: preset.temperature ?? 0.8, top_p: preset.top_p ?? 0.95 };
+  const rec = beginLog(Object.assign({}, meta, { model: cfg.model,
+    provider: providerHost(cfg.base), endpoint: url, stream: false }));
+  if (opts.logRef && rec){ opts.logRef.logId = rec.logId; opts.logRef.traceId = rec.traceId; }
+  if (rec && rec.recordBody){
+    try {
+      updateLog(rec.logId, { lastStage: 'request-captured',
+        requestSegments: segments.map(s => {
+          const t = truncateBody(redactText(s.content || ''));
+          return { source: s.source, role: s.role, identifier: s.identifier || '',
+            content: t.text, truncated: t.truncated, fullLength: t.fullLength || (s.content || '').length,
+            note: s.note || '' };
+        }),
+        requestJson: truncateBody(JSON.stringify(redactValue(bodyObj), null, 2), 60000).text });
+    } catch(e){ /* 日志失败不阻断业务 */ }
+  }
+  let res, timer = null, controller = null;
   try {
-    res = await fetch(url, { method:'POST',
+    const fetchOpts = { method:'POST',
       headers: Object.assign({ 'Content-Type':'application/json' },
         cfg.key ? { 'Authorization':'Bearer ' + cfg.key } : {}),
-      body: JSON.stringify({ model: cfg.model, messages: msgs.map(m => ({ role:m.role, content:m.content })),
-        temperature: preset.temperature ?? 0.8, top_p: preset.top_p ?? 0.95 }) });
+      body: JSON.stringify(bodyObj) };
+    if (opts.signal) fetchOpts.signal = opts.signal;
+    if (opts.timeoutMs && typeof AbortController !== 'undefined'){
+      controller = new AbortController();
+      fetchOpts.signal = controller.signal;
+      timer = setTimeout(() => controller.abort(), opts.timeoutMs);
+    }
+    res = await fetch(url, fetchOpts);
   } catch(e){
-    throw new Error('连接失败：可能是网络问题，或接口不允许浏览器跨域（CORS）。可改用支持 CORS 的接口，或自托管一个转发代理再填代理地址。');
+    if (timer) clearTimeout(timer);
+    const cancelled = e && (e.name === 'AbortError') && !opts.timeoutMs;
+    const timedOut = e && e.name === 'AbortError' && !!opts.timeoutMs;
+    const info = explainError({ cancelled, timeout: timedOut, network: !cancelled && !timedOut,
+      message: e && e.message });
+    if (rec) finishLog(rec.logId, { status: cancelled ? 'cancelled' : 'failed',
+      stage: info.stage, lastStage: 'connect', error: info,
+      writeResult: 'not_saved', impact: '这条回复没有写入，原输入已保留。',
+      rawError: redactText(e && e.message || '') });
+    const err = new Error(cancelled ? '已取消本次请求' :
+      '连接失败：可能是网络问题，或接口不允许浏览器跨域（CORS）。可改用支持 CORS 的接口，或自托管一个转发代理再填代理地址。');
+    if (rec){ err.logId = rec.logId; err.traceId = rec.traceId; err.summary = info.summary; }
+    throw err;
   }
+  if (timer) clearTimeout(timer);
+  const retryAfter = res.headers && res.headers.get
+    ? parseInt(res.headers.get('retry-after'), 10) : NaN;
+  const rawText = await res.text().catch(() => '');
   if (!res.ok){
-    const t = await res.text().catch(() => '');
-    throw new Error('API 返回 ' + res.status + (t ? '：' + t.slice(0, 180) : ''));
+    let pCode = '', pMsg = rawText.slice(0, 500);
+    try {
+      const j = JSON.parse(rawText);
+      const pe = j.error || j;
+      pCode = String(pe.code || pe.type || j.code || '');
+      pMsg = String(pe.message || j.message || pMsg);
+    } catch(e){}
+    const info = explainError({ httpStatus: res.status, providerCode: pCode,
+      providerMessage: pMsg, retryAfterSec: isNaN(retryAfter) ? null : retryAfter });
+    if (rec) finishLog(rec.logId, { status: 'failed', httpStatus: res.status,
+      stage: info.stage, lastStage: 'response', error: info, providerCode: pCode,
+      retryAfterSec: isNaN(retryAfter) ? null : retryAfter,
+      writeResult: 'not_saved', impact: '这条回复没有写入，原输入已保留。',
+      rawError: redactText(rawText.slice(0, 2000)),
+      responseText: rec.recordBody ? truncateBody(redactText(rawText)).text : undefined });
+    const err = new Error('API 返回 ' + res.status + (rawText ? '：' + rawText.slice(0, 180) : ''));
+    if (rec){ err.logId = rec.logId; err.traceId = rec.traceId; err.summary = info.summary; }
+    throw err;
   }
-  const data = await res.json();
-  const text = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-  if (!text) throw new Error('API 没有返回内容');
+  let data = null;
+  try { data = JSON.parse(rawText); } catch(e){
+    const info = explainError({ code: 'BAD_JSON', httpStatus: res.status, stage: 'parse' });
+    if (rec) finishLog(rec.logId, { status: 'failed', httpStatus: res.status,
+      stage: 'parse', lastStage: 'response', error: info,
+      writeResult: 'not_saved', impact: '回复无法读取，没有写入，原输入已保留。',
+      rawError: redactText(rawText.slice(0, 2000)),
+      responseText: rec.recordBody ? truncateBody(redactText(rawText)).text : undefined });
+    const err = new Error('API 返回内容不是合法 JSON');
+    if (rec){ err.logId = rec.logId; err.traceId = rec.traceId; err.summary = info.summary; }
+    throw err;
+  }
+  const choice = data.choices && data.choices[0];
+  let text = choice && choice.message && choice.message.content;
+  if (Array.isArray(text)) text = text.map(p => p && (p.text || '')).join('');
+  if (!text && typeof data.output_text === 'string') text = data.output_text;
+  if (!text && data.candidates && data.candidates[0] && data.candidates[0].content)
+    text = (data.candidates[0].content.parts || []).map(p => p.text || '').join('');
+  const finishReason = (choice && (choice.finish_reason || choice.finishReason)) ||
+    (data.candidates && data.candidates[0] && data.candidates[0].finishReason) || '';
+  const usage = mapUsage(data);
+  if (!text){
+    const info = explainError({ code: finishReason === 'length' ? 'FINISH_LENGTH' : 'EMPTY_RESPONSE',
+      finishReason, httpStatus: res.status, stage: 'parse' });
+    if (rec) finishLog(rec.logId, { status: 'failed', httpStatus: res.status,
+      stage: 'parse', lastStage: 'response', error: info, usage,
+      finishReason: String(finishReason || ''),
+      providerRequestId: String(data.id || ''),
+      writeResult: 'not_saved', impact: '没有可写入的回复，原输入已保留。',
+      responseText: rec.recordBody ? truncateBody(redactText(rawText)).text : undefined });
+    const err = new Error('API 没有返回内容');
+    if (rec){ err.logId = rec.logId; err.traceId = rec.traceId; err.summary = info.summary; }
+    throw err;
+  }
+  if (rec){
+    const patch = { status: 'success', httpStatus: res.status, stage: 'received',
+      lastStage: 'response', usage, finishReason: String(finishReason || ''),
+      providerRequestId: String(data.id || ''),
+      writeResult: 'unknown', impact: '已收到回复，尚未确认是否保存。' };
+    if (finishReason === 'length'){
+      patch.error = explainError({ code: 'FINISH_LENGTH', finishReason });
+      patch.impact = '回复达到长度上限，内容可能不完整。';
+    }
+    if (rec.recordBody){
+      const t = truncateBody(redactText(text));
+      patch.responseText = t.text;
+      patch.responseTruncated = t.truncated;
+      patch.rawResponse = truncateBody(redactText(rawText), 60000).text;
+    }
+    finishLog(rec.logId, patch);
+  }
   return text;
 }
 /* Apply machine events + heuristics. Validates ids/source; dedupes. AI cannot touch config. */
@@ -1470,10 +2053,15 @@ async function maybeSummarize(charId){
   const msgs = state.chats[charId] || [];
   if (msgs.length < 20 || msgs.length % 20 !== 0) return;
   try {
+    const logRef = {};
     const text = await callAI('chat', charId, null,
-      '请把上面的聊天历史压缩成不超过200字的摘要，保留约定、重要事实与关系变化。只输出摘要。');
+      '请把上面的聊天历史压缩成不超过200字的摘要，保留约定、重要事实与关系变化。只输出摘要。',
+      { source: 'Talk', task: 'talk.summary', taskLabel: '记忆摘要', logRef });
     const { visible } = C.splitMachineEvents(text);
     (state.summaries[charId] = state.summaries[charId] || []).push({ at: now(), text: visible, upto: msgs.length });
+    annotateLog(logRef, { stage: 'saved', writeResult: 'saved',
+      parsed: '摘要 ' + visible.length + ' 字', written: visible,
+      impact: '摘要已保存，原始聊天未改动。' });
     save();
   } catch(e){ /* summary failure is non-fatal; originals kept, retry next round */ }
 }
@@ -1593,6 +2181,234 @@ function walletBodyHtml(){
     (t.kind==='in' ? '+' : '−') + money(t.amount) + '</span></div>').join('') + '</div>'
     : '<div class="empty">暂无收支。下单时会自动扣款，取消已付款订单会原路退回。</div>');
 }
+/* ---------- 接口日志 UI (v58)：参考图分组卡 + ayan iOS 风格 ---------- */
+const LOG_STATUS = { running: '进行中', success: '成功', failed: '失败',
+  cancelled: '已取消', interrupted: '已中断', not_sent: '未发出' };
+function logFilterState(){
+  if (!ui.logFilter) ui.logFilter = { range: 'all', worldId: '', source: '',
+    task: '', model: '', status: '' };
+  return ui.logFilter;
+}
+const fmtTok = n => n == null ? '未返回' : Number(n).toLocaleString('zh-CN');
+const fmtDur = ms => ms == null ? '—' : ms < 1000 ? ms + ' 毫秒'
+  : (ms / 1000).toFixed(1) + ' 秒';
+function logTimeStr(ts){
+  const d = new Date(ts), p = n => String(n).padStart(2, '0');
+  return (d.getMonth() + 1) + '/' + d.getDate() + ' ' +
+    p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+function logRowHtml(l, traceLogs){
+  const u = l.usage || {};
+  const ts = traceSummary(traceLogs || [l]);
+  const retryTag = ts.retrySucceeded && l.status === 'success'
+    ? ' <span class="log-tag ok">重试后成功</span>' : '';
+  const tps = u.outputTokens != null && l.durationMs > 0
+    ? ' · ' + Math.round(u.outputTokens / (l.durationMs / 1000)) + ' t/s' : '';
+  return '<button class="log-row" data-act="log-open" data-arg="' + esc(l.logId) +
+    '" data-trace="' + esc(l.traceId) + '">' +
+    '<span class="log-dot ' + esc(l.status) + '"></span>' +
+    '<span class="grow"><span class="log-row-title">' + esc(l.source) + ' · ' +
+      esc(l.taskLabel) + retryTag + '</span>' +
+      (l.status === 'failed' && l.error
+        ? '<span class="log-row-err">' + esc(l.error.summary) + '</span>' : '') +
+      '<span class="log-row-sub">' + esc(l.model || '未选模型') + ' · ' +
+        esc(LOG_STATUS[l.status] || l.status) + ' · ' + fmtDur(l.durationMs) + tps + '</span>' +
+      '<span class="log-row-sub">输入 ' + fmtTok(u.inputTokens) +
+        (u.cachedTokens != null ? ' · 缓存 ' + fmtTok(u.cachedTokens) : '') +
+        ' · 输出 ' + fmtTok(u.outputTokens) + ' · 总计 ' +
+        (l.sent === false ? '未调用 · 0 Token' : fmtTok(u.totalTokens) +
+          (u.totalTokens != null ? ' Token' : '')) + '</span></span>' +
+    '<span class="log-row-time">' + logTimeStr(l.startedAt) + '</span></button>';
+}
+function logSelect(fieldName, label, options, current){
+  return '<label class="log-sel"><span>' + label + '</span><select data-change="log-filter" data-arg="' +
+    fieldName + '">' + options.map(([v, t]) =>
+      '<option value="' + esc(v) + '"' + (v === current ? ' selected' : '') + '>' +
+      esc(t) + '</option>').join('') + '</select></label>';
+}
+function apiLogPage(){
+  const f = logFilterState();
+  const all = loadApiLogs();
+  const filtered = queryLogs(all, Object.assign({}, f, { q: ui.logQ || '' }), now());
+  const sum = sumUsage(filtered);
+  const settings = logSettings();
+  const uniq = key => [...new Set(all.map(l => l[key]).filter(Boolean))].sort();
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区';
+  const rangeChips = [['today', '今天'], ['7d', '最近 7 天'], ['all', '全部保留记录']]
+    .map(([v, t]) => '<button class="chip ' + (f.range === v ? 'on' : '') +
+      '" data-act="log-range" data-arg="' + v + '">' + t + '</button>').join('');
+  const statusChips = [['', '全部'], ['failed', '出错 ' + all.filter(l => l.status === 'failed').length],
+    ['success', '成功'], ['running', '进行中']]
+    .map(([v, t]) => '<button class="chip ' + (f.status === v ? 'on' : '') +
+      '" data-act="log-status" data-arg="' + v + '">' + t + '</button>').join('');
+  /* 按 trace 分组（参考图按回合分组），组内最近在前 */
+  const groups = [];
+  const byTrace = {};
+  filtered.forEach(l => {
+    if (!byTrace[l.traceId]){ byTrace[l.traceId] = []; groups.push(byTrace[l.traceId]); }
+    byTrace[l.traceId].push(l);
+  });
+  const groupsHtml = groups.map(g => {
+    const head = g[0];
+    const ts = traceSummary(g);
+    const title = g.length > 1
+      ? esc(head.source) + ' · ' + esc(head.taskLabel) + '（' + g.length + ' 次' +
+        (ts.retrySucceeded ? ' · 重试后成功' : '') + '）'
+      : esc(head.source) + ' · ' + esc(head.taskLabel);
+    return '<div class="log-group"><div class="log-group-head"><span>' + title +
+      '</span><span class="sub">' + g.length + ' 次</span></div>' +
+      g.map(l => logRowHtml(l, g)).join('') + '</div>';
+  }).join('');
+  return navbar('接口日志') + '<div class="scroll log-page">' +
+    '<div class="large-title">接口日志</div>' +
+    '<p class="log-note">最近 ' + settings.maxCount + ' 次调用，按任务分组，只存在这台手机上，不会记录密钥。' +
+    '点一条可以看发送和返回的完整内容。统计时区：' + esc(tz) +
+    '；仅统计本机保留的数据（保留 ' + settings.retentionDays + ' 天）。Token 数不能直接视为费用。</p>' +
+    '<div class="chips">' + rangeChips + '</div>' +
+    '<div class="chips">' + statusChips + '</div>' +
+    '<input class="searchbar" placeholder="搜索错误码 / 任务 / 请求 ID" value="' +
+      esc(ui.logQ || '') + '" data-input="log-search">' +
+    '<div class="log-filters">' +
+      logSelect('worldId', '世界', [['', '全部世界'],
+        [currentWorldId(), '当前世界']].concat(
+        uniq('worldId').filter(w => w !== currentWorldId()).map(w => [w, w])), f.worldId) +
+      logSelect('source', '来源', [['', '全部来源']].concat(uniq('source').map(v => [v, v])), f.source) +
+      logSelect('task', '任务', [['', '全部任务']].concat(uniq('task').map(v => [v, v])), f.task) +
+      logSelect('model', '模型', [['', '全部模型']].concat(uniq('model').map(v => [v, v])), f.model) +
+    '</div>' +
+    '<div class="log-stats">' +
+      '<div><b>' + sum.count + '</b><span>请求</span></div>' +
+      '<div><b>' + sum.failed + '</b><span>失败</span></div>' +
+      '<div><b>' + fmtTok(sum.inputKnown) + '</b><span>输入 Token</span></div>' +
+      '<div><b>' + fmtTok(sum.outputKnown) + '</b><span>输出 Token</span></div>' +
+      '<div><b>' + fmtTok(sum.totalKnown) + '</b><span>总 Token</span></div></div>' +
+    (sum.unknownUsage ? '<p class="log-note">已知合计 ' + fmtTok(sum.totalKnown) +
+      ' Token，另有 ' + sum.unknownUsage + ' 次用量未知。</p>' : '') +
+    (filtered.length ? groupsHtml
+      : '<div class="empty">还没有接口记录。下次使用 AI 功能后，记录会显示在这里。</div>') +
+    '<div class="group-title" style="margin-top:18px">日志设置</div><div class="group">' +
+      switchRow('记录输入与输出正文', settings.recordBody !== false, 'log-record-body') +
+      '<div class="row"><span class="grow">保留天数</span><select data-change="log-retention">' +
+        [1, 3, 7, 14, 30].map(d => '<option value="' + d + '"' +
+          (settings.retentionDays === d ? ' selected' : '') + '>' + d + ' 天</option>').join('') +
+        '</select></div>' +
+      '<div class="row"><span class="grow">最多保留</span><select data-change="log-maxcount">' +
+        [100, 300, 500, 1000].map(d => '<option value="' + d + '"' +
+          (settings.maxCount === d ? ' selected' : '') + '>' + d + ' 条</option>').join('') +
+        '</select></div></div>' +
+    (all.length ? '<button class="btn danger" data-act="log-clear-all">清空全部日志</button>' : '') +
+    '</div>';
+}
+function logKv(label, value){
+  return '<div class="row"><span class="log-k">' + esc(label) + '</span>' +
+    '<span class="grow log-v">' + esc(value == null || value === '' ? '—' : value) + '</span></div>';
+}
+function logLongText(title, text, copyKey, logId, open){
+  if (text == null || text === '') return '';
+  const q = (ui.logDetailQ || '').trim();
+  if (q && !String(text).toLowerCase().includes(q.toLowerCase())) return '';
+  return '<details class="log-details"' + (open ? ' open' : '') + '><summary>' +
+    esc(title) + '（' + String(text).length + ' 字）</summary>' +
+    '<pre class="log-pre">' + esc(text) + '</pre>' +
+    '<button class="btn secondary log-copy" data-act="log-copy" data-arg="' +
+    esc(logId + ':' + copyKey) + '">复制</button></details>';
+}
+function apiLogDetailPage(p){
+  const l = getLog(p.logId);
+  if (!l){
+    return navbar('接口日志') + '<div class="scroll"><div class="empty">该日志已清除。</div>' +
+      '<button class="btn" data-act="log-to-list">返回日志列表</button></div>';
+  }
+  const traceLogs = loadApiLogs().filter(x => x.traceId === l.traceId)
+    .sort((a, b) => a.startedAt - b.startedAt);
+  const idx = traceLogs.findIndex(x => x.logId === l.logId);
+  const prev = traceLogs[idx - 1], next = traceLogs[idx + 1];
+  const u = l.usage || {};
+  const err = l.error;
+  const what = l.status === 'success'
+    ? (err ? err.summary : '请求成功。')
+    : err ? err.summary : '请求' + (LOG_STATUS[l.status] || l.status) + '。';
+  const segments = (l.requestSegments || []).map((s, i) =>
+    '<div class="log-seg"><div class="log-seg-head">' + (i + 1) + '. ' + esc(s.source) +
+      ' <span class="sub">' + esc(s.role) + (s.identifier ? ' · ' + esc(s.identifier) : '') +
+      (s.truncated ? ' · 已截断（全文 ' + s.fullLength + ' 字）' : '') + '</span></div>' +
+      (s.note ? '<p class="log-note">' + esc(s.note) + '</p>' : '') +
+      (s.content ? logLongText(s.source, s.content, 'seg' + i, l.logId) : '') + '</div>').join('');
+  const bodyOff = l.recordBody === false;
+  return navbar('请求详情') + '<div class="scroll log-page">' +
+    (l.status === 'running' ? '<p class="log-note">请求尚未完成，数据仍在更新。</p>' : '') +
+    '<div class="group-title">发生了什么</div><div class="group"><div class="log-what">' +
+      '<div class="log-what-title">' + esc(what) + '</div>' +
+      (err && err.cause ? '<p>' + esc(err.cause) + '</p>' : '') +
+      (err && err.suggestion ? '<p>' + esc(err.suggestion) + '</p>' : '') +
+      '<p>' + esc(l.impact || (l.writeResult === 'saved' ? '已写入。'
+        : l.writeResult === 'not_saved' ? '没有写入，原输入已保留。'
+        : '尚未确认是否保存。')) + '</p></div></div>' +
+    '<input class="searchbar" placeholder="在长文本中搜索" value="' +
+      esc(ui.logDetailQ || '') + '" data-input="log-detail-search">' +
+    '<div class="group-title">请求信息</div><div class="group">' +
+      logKv('来源', l.source + ' · ' + l.taskLabel + '（' + l.task + '）') +
+      logKv('世界', (l.worldName || '') + '（' + l.worldId + '）') +
+      logKv('时间', new Date(l.startedAt).toLocaleString('zh-CN')) +
+      logKv('状态', LOG_STATUS[l.status] || l.status) +
+      logKv('模型', l.model) + logKv('服务商', l.provider) +
+      logKv('接口地址', l.endpoint) +
+      logKv('是否流式', l.stream ? '是' : '否') +
+      logKv('耗时', fmtDur(l.durationMs)) +
+      logKv('HTTP 状态', l.httpStatus) +
+      logKv('失败阶段', err ? err.stage : l.stage) +
+      logKv('服务商错误码', l.providerCode || (err && err.code)) +
+      logKv('请求 ID', l.logId) +
+      logKv('服务商请求 ID', l.providerRequestId) +
+      logKv('关联任务', l.traceId) +
+      logKv('重试序号', '第 ' + l.attempt + ' 次 / 共 ' + traceLogs.length + ' 次') +
+    '</div>' +
+    (traceLogs.length > 1 ? '<div class="log-nav">' +
+      (prev ? '<button class="btn secondary" data-act="log-open" data-arg="' + esc(prev.logId) +
+        '" data-trace="' + esc(l.traceId) + '">‹ 上一次尝试</button>' : '<span></span>') +
+      (next ? '<button class="btn secondary" data-act="log-open" data-arg="' + esc(next.logId) +
+        '" data-trace="' + esc(l.traceId) + '">下一次尝试 ›</button>' : '<span></span>') +
+      '</div>' : '') +
+    '<div class="group-title">Token 用量</div><div class="group">' +
+      (l.sent === false ? logKv('用量', '未调用 · 0 Token')
+        : logKv('输入', fmtTok(u.inputTokens)) + logKv('输出', fmtTok(u.outputTokens)) +
+          logKv('总计', fmtTok(u.totalTokens)) +
+          (u.cachedTokens != null ? logKv('缓存（已包含在输入中）', fmtTok(u.cachedTokens)) : '') +
+          (u.reasoningTokens != null ? logKv('推理（已包含在输出中）', fmtTok(u.reasoningTokens)) : '') +
+          logKv('数据来源', u.source === 'provider' ? '服务商返回'
+            : u.source === 'computed' ? '据分项计算' : '未返回') +
+          (u.mismatch ? '<div class="row"><span class="grow">服务商统计包含其他用量或口径不同，总量保留服务商原值。</span></div>' : '')) +
+    '</div>' +
+    '<div class="group-title">输入与上下文（按来源阅读）</div>' +
+    (bodyOff ? '<div class="empty">正文记录已关闭，本条只保存了元数据、用量与脱敏错误。</div>'
+      : segments || '<div class="empty">没有保存请求正文。</div>') +
+    (l.requestJson ? logLongText('脱敏请求 JSON', l.requestJson, 'requestJson', l.logId) : '') +
+    '<div class="group-title" style="margin-top:18px">输出</div>' +
+    (bodyOff ? '<div class="empty">正文记录已关闭。</div>'
+      : logLongText('接口实际返回', l.responseText, 'responseText', l.logId) +
+        logLongText('接口原始响应', l.rawResponse, 'rawResponse', l.logId) +
+        logLongText('程序解析结果', l.parsed, 'parsed', l.logId) +
+        logLongText('最终写入内容', l.written, 'written', l.logId) +
+        (!l.responseText && !l.parsed && !l.written
+          ? '<div class="empty">' + (l.status === 'running' ? '尚未收到响应。'
+              : l.sent === false ? '请求未发出，无响应。' : '无响应内容。') + '</div>' : '')) +
+    '<details class="log-details"><summary>技术详情</summary><div class="group">' +
+      logKv('错误码', err && err.code) +
+      logKv('字段路径', l.errorField) +
+      logKv('结束原因', l.finishReason) +
+      logKv('重试时间', l.retryAfterSec ? l.retryAfterSec + ' 秒' : '') +
+      logKv('最后成功阶段', l.lastStage) +
+      '</div>' +
+      logLongText('脱敏错误原文', l.rawError, 'rawError', l.logId) +
+      (u.raw ? logLongText('原始用量字段', JSON.stringify(u.raw, null, 2), 'rawUsage', l.logId) : '') +
+      '<button class="btn secondary" data-act="log-copy-diag" data-arg="' + esc(l.logId) +
+        '">复制脱敏诊断信息（不含私人对话）</button></details>' +
+    '<button class="btn danger" style="margin-top:14px" data-act="log-delete" data-arg="' +
+      esc(l.logId) + '">删除这条日志</button>' +
+    '<button class="btn secondary" style="margin-top:10px" data-act="log-back">返回</button>' +
+    '</div>';
+}
+
 PAGES.settings = {
   home(){
     const u = state.user;
@@ -1607,6 +2423,8 @@ PAGES.settings = {
       '<button class="row" data-act="set-icons"><span class="grow">图标装修</span><span class="sub">参考色 + iOS 拟物</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-api"><span class="grow">API</span><span class="sub">' +
         esc(state.api.chat.model || '未配置') + '</span><span class="chev">›</span></button>' +
+      '<button class="row" data-act="set-apilog"><span class="grow">接口日志</span><span class="sub">' +
+        loadApiLogs().length + ' 条</span><span class="chev">›</span></button>' +
       '<button class="row" data-act="set-backup"><span class="grow">数据备份与恢复</span><span class="chev">›</span></button>' +
     '</div>' +
     '<p style="color:var(--muted);font-size:13px;line-height:1.6">个人数据默认只保存在这台设备。' +
@@ -1729,6 +2547,8 @@ PAGES.settings = {
       (a.chat.testedOk ? '上次测试连接成功 ✓' : '示例：地址填 https://api.openai.com/v1，模型填 gpt-4o-mini。' +
       '若接口不允许浏览器跨域（CORS），可自托管转发代理后填代理地址。密钥不会写进备份或日志。') + '</p></div>';
   },
+  apilog(){ return apiLogPage(); },
+  apilogDetail(p){ return apiLogDetailPage(p); },
   backup(){
     return navbar('数据备份与恢复') + '<div class="scroll">' +
     '<div class="group">' +
@@ -2024,7 +2844,8 @@ function talkValidate(raw, req){
   if (!Array.isArray(data.messages) || data.messages.length > req.limits.bubbles)
     return { error: 'too-many' };
   let total = 0;
-  for (const m of data.messages){
+  for (let mi = 0; mi < data.messages.length; mi++){
+    const m = data.messages[mi];
     if (!m || typeof m !== 'object') return { error: 'bad-item' };
     const keys = Object.keys(m).sort().join(',');
     if (m.replyTo !== null && !req.allowedReplyIds.includes(m.replyTo))
@@ -2034,7 +2855,8 @@ function talkValidate(raw, req){
       const text = typeof m.text === 'string' ? m.text.trim() : '';
       if (!text || text.includes('\n')) return { error: 'bad-text' };
       const len = talkGraphemes(text);
-      if (len > req.limits.perText) return { error: 'text-too-long' };
+      if (len > req.limits.perText) return { error: 'text-too-long', index: mi, actual: len,
+        limit: req.limits.perText, field: 'messages[' + mi + '].text' };
       total += len;
       const narr = talkNarrationCheck(text, req.speakerName);
       if (narr) return { error: narr };
@@ -2045,7 +2867,7 @@ function talkValidate(raw, req){
       if (!allowed.some(a => a.id === m.assetId)) return { error: 'bad-asset' };
     } else return { error: 'bad-type' };
   }
-  if (total > req.limits.totalText) return { error: 'total-too-long' };
+  if (total > req.limits.totalText) return { error: 'total-too-long', actual: total, limit: req.limits.totalText, field: 'messages' };
   return { messages: data.messages };
 }
 const TALK_INSTRUCTION = '你正在用 Talk 发即时消息。本次只扮演指定发言者。只写对方会在手机上收到的内容。' +
@@ -2198,8 +3020,11 @@ PAGES.chat = {
       (msgs.length ? body : '<div class="live-empty"><p>和 ' + esc(talkConvName(convId)) + ' 的第一句话，从这里开始。</p></div>') +
       (ui.typing === convId ? '<div class="typing">正在输入…</div>' : '') +
       (ui.talkError && ui.talkError.convId === convId
-        ? '<div class="talk-error">回复暂时不可用 <button data-act="talk-retry-reply" data-arg="' +
-          convId + '">点按重试</button></div>' : '') +
+        ? '<div class="talk-error">' + esc(ui.talkError.summary || '回复暂时不可用') +
+          ' <button data-act="talk-retry-reply" data-arg="' + convId + '">点按重试</button>' +
+          (ui.talkError.logId ? ' <button data-act="log-open" data-arg="' +
+            esc(ui.talkError.logId) + '" data-trace="' + esc(ui.talkError.traceId || '') +
+            '">查看详情</button>' : '') + '</div>' : '') +
       '</div>' +
       (ui.quote ? '<div class="talk-quote-bar">引用：' + esc(ui.quote.slice(0, 60)) +
         ' <button data-act="quote-clear">取消</button></div>' : '') +
@@ -2392,25 +3217,51 @@ async function talkReply(convId, seq){
       '\n角色设定：' + charCardText(c) +
       (g ? '\n这是群聊「' + g.name + '」，成员：' + g.memberIds.map(personName).join('、') +
         '。你只看到群内消息，看不到任何人的私聊。' : '');
-    let result = null, lastError = '';
+    let result = null, lastError = '', lastLog = null;
+    const traceId = C.uid('trace');
     for (let attempt = 0; attempt < 2 && !result; attempt++){
+      const logRef = {};
       try {
         const raw = await callAI('chat', g ? null : speakerId,
           attempt ? prompt + '\n上次输出不合格（' + lastError + '），请重写，严格遵守协议与字数。' : prompt,
-          '你正在 Talk 里发即时消息，只输出协议 JSON。');
+          '你正在 Talk 里发即时消息，只输出协议 JSON。',
+          { source: 'Talk', task: g ? 'talk.groupReply' : 'talk.directReply',
+            taskLabel: g ? '群聊回复' : '单聊回复', traceId, attempt: attempt + 1, logRef });
+        lastLog = logRef;
         const { visible, events } = C.splitMachineEvents(raw);
         const checked = talkValidate(visible, req);
         if (checked.messages){
           result = checked.messages;
+          annotateLog(logRef, { stage: 'validated',
+            parsed: result.length ? JSON.stringify(result, null, 2) : '合法空数组（角色选择沉默）',
+            impact: result.length ? '校验通过，正在写入聊天。' : '角色选择沉默，没有消息写入。' });
           const notes = applyWorldEvents(speakerId, result.map(m => m.text || '').join(' '), events, req.requestId);
           notes.forEach(n => toast(n));
-        } else lastError = checked.error;
-      } catch(e){ lastError = e.message; break; }
+        } else {
+          lastError = checked.error;
+          const info = checked.error === 'text-too-long'
+            ? explainError({ code: 'TALK_TEXT_TOO_LONG', index: checked.index,
+                actual: checked.actual, limit: checked.limit })
+            : checked.error === 'bad-json'
+            ? explainError({ code: 'BAD_JSON', stage: 'parse' })
+            : explainError({ stage: 'validate', code: checked.error,
+                message: checked.error });
+          annotateLog(logRef, { status: 'failed', stage: info.stage, error: info,
+            errorField: checked.field || '', writeResult: 'not_saved',
+            parsed: '校验未通过：' + checked.error +
+              (checked.field ? '（' + checked.field +
+                (checked.actual != null ? '，实际 ' + checked.actual + ' / 上限 ' + checked.limit : '') + '）' : ''),
+            impact: '这条回复没有写入聊天，原消息已保留。' });
+        }
+      } catch(e){ lastError = e.message;
+        lastLog = { logId: e.logId, traceId: e.traceId, summary: e.summary }; break; }
     }
     ui.typing = null;
     if (seq !== talkReplySeq) return;
     if (!result){
-      ui.talkError = { convId };
+      ui.talkError = { convId, logId: lastLog && lastLog.logId,
+        traceId: lastLog && lastLog.traceId,
+        summary: (lastLog && lastLog.summary) || '回复暂时不可用' };
       const view = currentView();
       if (view && view.app === 'chat') render(true);
       continue;
@@ -2433,6 +3284,9 @@ async function talkReply(convId, seq){
       }
       await new Promise(r => setTimeout(r, 450));
     }
+    annotateLog(lastLog, { stage: 'saved', writeResult: 'saved',
+      written: result.map(m => m.type === 'text' ? m.text : '[' + m.type + ']').join('\n'),
+      impact: '回复已写入聊天。' });
     maybeSummarize(speakerId);
   }
   save();
@@ -2714,17 +3568,21 @@ async function talkCharSnap(c, hint){
   const cfg = apiConfig('chat');
   if (!cfg.base || !cfg.model || !c) return false;
   try {
+    const logRef = {};
     const raw = await callAI('chat', c.id, null,
       '现在不是聊天，不要续写对话、不要回应任何人。以角色身份发一条 24 小时快拍（类似 Instagram 限时动态）。' +
       (hint ? '结合最近的现实剧情：' + hint + '。' : '结合你此刻的生活状态与作息，偶尔分享。') +
       '只输出一个 JSON 对象，不要 Markdown、不要解释：{"scene":"快拍照片的画面描述，一句，不超过60字",' +
-      '"caption":"快拍上配的短文字，一句，不超过40字，贴合性格"}。不要写角色名，不要提私聊内容。');
+      '"caption":"快拍上配的短文字，一句，不超过40字，贴合性格"}。不要写角色名，不要提私聊内容。',
+      { source: 'Talk', task: 'talk.snap', taskLabel: 'Char 快拍', logRef });
     const { visible } = C.splitMachineEvents(raw);
     let scene = '', caption = '';
     const m = visible.match(/\{[\s\S]*\}/);
     if (m){ try { const o = JSON.parse(m[0]);
       scene = String(o.scene || ''); caption = String(o.caption || ''); } catch(e){} }
-    if (!caption) return false;
+    if (!caption){ annotateLog(logRef, { status: 'failed', stage: 'parse',
+        error: explainError({ code: 'BAD_JSON', stage: 'parse' }),
+        writeResult: 'not_saved', impact: '快拍没有发布。' }); return false; }
     talkState().snaps.push({ id: C.uid('snap'), charId: c.id,
       scene: scene.slice(0, 90), text: caption.slice(0, 60), image: '', at: now(),
       expiresAt: now() + 24 * 3600000, seen: false, liked: false });
@@ -2903,24 +3761,54 @@ const WORLD_SYSTEM = '你是 ayan 当前世界的内容生成器。只执行 tas
   '只返回一个合法 JSON 对象，使用双引号，不输出 Markdown、解释、分析过程或可执行代码。原样返回 v、worldId、jobId、task。' +
   '成功时 status 为 ok，result 必须符合该任务结构，issues 为空数组。无法满足时 result 为 null，issues 列出字段、冲突原因。' +
   '禁止通过输出直接操作存储、钱包或 API。';
-async function callWorldTask(task, input){
+async function callWorldTask(task, input, traceId){
   const w = worldState();
   const req = { v: 1, worldId: w.id, jobId: C.uid('job'), task, input };
   let lastError = '';
+  const stageLabel = (WORLD_STAGES.find(([k]) => k === task) || [])[1] || task;
   for (let attempt = 0; attempt < 3; attempt++){
+    const logRef = {};
     const raw = await callAI('world', null,
       JSON.stringify({ request: req }) +
       (attempt ? '\n上次输出不合格（' + lastError + '），请严格按协议重写。' : ''),
-      WORLD_SYSTEM);
+      WORLD_SYSTEM,
+      { source: '世界准备', task, taskLabel: stageLabel,
+        traceId: traceId || ui.worldTraceId || undefined, attempt: attempt + 1, logRef });
     const { visible } = C.splitMachineEvents(raw);
     const checked = worldValidateEnvelope(visible, req);
-    if (checked.result) return checked.result;
-    if (task === 'world.history' && attempt === 2 && visible.trim().length > 80)
+    if (checked.result){
+      annotateLog(logRef, { stage: 'validated', writeResult: 'unknown',
+        parsed: truncateBody(JSON.stringify(redactValue(checked.result), null, 2)).text,
+        impact: '阶段结果校验通过，等待准备流程落盘。' });
+      return checked.result;
+    }
+    if (task === 'world.history' && attempt === 2 && visible.trim().length > 80){
+      annotateLog(logRef, { stage: 'validated',
+        parsed: '纯文本大纲兜底', impact: '已按大纲兜底采用，等待落盘。' });
       return { outline: visible.trim().slice(0, 1500), events: [] };
-    if (checked.error === 'needs_input')
-      throw new Error('设定有冲突：' + (checked.issues || [])
+    }
+    const info = checked.error === 'needs_input'
+      ? { code: 'NEEDS_INPUT', summary: '设定有冲突，需要你修改后重试。',
+          cause: (checked.issues || []).map(i => (i.field || '') + ' ' + (i.reason || '')).join('；'),
+          suggestion: '按冲突字段修改世界设定。', certainty: 'confirmed', stage: 'validate' }
+      : explainError({ code: checked.error === 'bad-json' ? 'BAD_JSON' : checked.error,
+          stage: checked.error === 'bad-json' ? 'parse' : 'validate',
+          message: checked.error });
+    annotateLog(logRef, { status: 'failed', stage: info.stage, error: info,
+      writeResult: 'not_saved', parsed: '校验未通过：' + checked.error,
+      impact: '本阶段没有写入，之前完成的阶段保留。' });
+    if (checked.error === 'needs_input'){
+      const err = new Error('设定有冲突：' + (checked.issues || [])
         .map(i => (i.field || '') + ' ' + (i.reason || '')).join('；'));
+      err.logId = logRef.logId; err.traceId = logRef.traceId; err.summary = info.summary;
+      throw err;
+    }
     lastError = checked.error;
+    if (attempt === 2){
+      const err = new Error('生成结果不合格（' + lastError + '），可重试此阶段');
+      err.logId = logRef.logId; err.traceId = logRef.traceId; err.summary = info.summary;
+      throw err;
+    }
   }
   throw new Error('生成结果不合格（' + lastError + '），可重试此阶段');
 }
@@ -3027,7 +3915,10 @@ function worldSetupPage(){
         '<button class="bk-chip wide' + (s.pairing === p ? ' on' : '') +
         '" data-act="ws-pairing" data-arg="' + p + '">' + p + '</button>').join('') + '</div>' +
       '</section>' +
-      (w.error ? '<p class="bk-error">' + esc(w.error) + '</p>' : '') +
+      (w.error ? '<p class="bk-error">' + esc(w.error) +
+        (w.errorLogId ? ' <button data-act="log-open" data-arg="' + esc(w.errorLogId) +
+          '" data-trace="' + esc(w.errorTraceId || '') +
+          '" style="color:var(--accent);font-weight:600">查看详情</button>' : '') + '</p>' : '') +
       '<button class="bk-primary" data-act="ws-step-next">下一步 →</button>' +
       '<p class="bk-foot-note">草稿自动保存，可先填设定再配 API</p></div>';
   }
@@ -3081,7 +3972,10 @@ function worldSetupPage(){
     '<span class="grow"><b>API 配置</b><small class="' + (apiOk ? 'bk-ok' : '') + '">' +
     (apiOk ? '● 已配置' : '尚未配置') + '</small></span><span class="chev">›</span></button>' +
     '</section>' +
-    (w.error ? '<p class="bk-error">' + esc(w.error) + '</p>' : '') +
+    (w.error ? '<p class="bk-error">' + esc(w.error) +
+        (w.errorLogId ? ' <button data-act="log-open" data-arg="' + esc(w.errorLogId) +
+          '" data-trace="' + esc(w.errorTraceId || '') +
+          '" style="color:var(--accent);font-weight:600">查看详情</button>' : '') + '</p>' : '') +
     (w.status === 'ready'
       ? '<button class="bk-primary" data-act="world-start">开始阅读 →</button>' +
         '<button class="bk-ghost-btn block" data-act="world-prepare">重新准备</button>'
@@ -3130,7 +4024,10 @@ function worldProgressPage(){
       : '<div class="bk-progress-num">' + doneCount + ' / ' + WORLD_STAGES.length + '</div>' +
         '<div class="bk-progress big"><i style="width:' + pct + '%"></i></div>' +
         '<section class="bk-card bk-card-rows">' + rows + '</section>') +
-    (w.error ? '<p class="bk-error">' + esc(w.error) + '</p>' : '') +
+    (w.error ? '<p class="bk-error">' + esc(w.error) +
+        (w.errorLogId ? ' <button data-act="log-open" data-arg="' + esc(w.errorLogId) +
+          '" data-trace="' + esc(w.errorTraceId || '') +
+          '" style="color:var(--accent);font-weight:600">查看详情</button>' : '') + '</p>' : '') +
     (ready
       ? '<button class="bk-primary" data-act="world-start">开始阅读 →</button>' +
         '<p class="bk-foot-note">开始后整部手机将切换为这本书的世界</p>'
@@ -3222,6 +4119,7 @@ async function worldPrepare(){
     return;
   }
   if (ui.worldPreparing) return toast('正在准备中');
+  ui.worldTraceId = C.uid('trace');
   if (!w.id || w.status === 'ready'){ w.id = C.uid('world'); w.stages = {}; w.version++; }
   w.status = 'preparing'; w.error = ''; ui.worldPreparing = true; save(); render();
   const cast = s.castIds.map(id => charById(id)).filter(Boolean);
@@ -3244,7 +4142,8 @@ async function worldPrepare(){
       return result;
     } catch(e){
       w.stages[key] = { status: 'failed', error: e.message };
-      w.status = 'failed'; w.error = key + ' 失败：' + e.message + '。修正后点「准备环境」只重试失败阶段。';
+      w.status = 'failed'; w.error = key + ' 失败：' + (e.summary || e.message) + '。修正后点「准备环境」只重试失败阶段。';
+      w.errorLogId = e.logId || ''; w.errorTraceId = e.traceId || ui.worldTraceId || '';
       save(); render();
       throw e;
     }
@@ -3396,9 +4295,12 @@ async function worldPrepare(){
   } catch(e){
     if (w.status === 'preparing'){
       w.status = 'failed';
-      w.error = '准备中断：' + e.message + '。点「继续准备」从未完成的阶段接着走。';
+      w.error = '准备中断：' + (e.summary || e.message) + '。点「继续准备」从未完成的阶段接着走。';
     }
+    w.errorLogId = e.logId || '';
+    w.errorTraceId = e.traceId || ui.worldTraceId || '';
     save(); render();
+    if (e.logId) logNotice(e.summary || '世界准备失败', e.logId, e.traceId);
   } finally { ui.worldPreparing = false; save();
     const v = currentView(); if (v && v.app === 'reality') render(); }
 }
@@ -4454,9 +5356,20 @@ async function worldTick(reason, force){
       '规则：states 必须覆盖全部角色，mood/body 不得填未知；innerOs 是没说出口的内心独白（不是台词、不对 User 说话），贴合性格与当下处境；与 User 在一起时 activity 写与 User 相关的事；' +
       'effects 只在触发原因为现实剧情结束、且角色分开后自然会发时才给（talk≤40字私信口吻，live≤120字公开帖子不泄露私密细节），' +
       '其余情况 effects 填 []。严格按角色性格，禁止 OOC。';
-    const raw = await callAI('world', null, prompt, '你只输出协议 JSON，不输出解释。');
-    const m = raw.match(/\{[\s\S]*\}/); if (!m) return false;
-    const r = JSON.parse(m[0]);
+    const logRef = {};
+    const raw = await callAI('world', null, prompt, '你只输出协议 JSON，不输出解释。',
+      { source: 'Looks', task: 'world.tick', taskLabel: '环境导演（剧情后的手机动静）', logRef });
+    const m = raw.match(/\{[\s\S]*\}/);
+    if (!m){ annotateLog(logRef, { status: 'failed', stage: 'parse',
+        error: explainError({ code: 'BAD_JSON', stage: 'parse' }),
+        writeResult: 'not_saved', impact: '环境状态没有更新。' }); return false; }
+    let r;
+    try { r = JSON.parse(m[0]); } catch(e){
+      annotateLog(logRef, { status: 'failed', stage: 'parse',
+        error: explainError({ code: 'BAD_JSON', stage: 'parse' }),
+        writeResult: 'not_saved', impact: '环境状态没有更新。' }); return false; }
+    annotateLog(logRef, { stage: 'validated',
+      parsed: 'states ' + ((r.states || []).length) + ' 条，effects ' + ((r.effects || []).length) + ' 条' });
     let changed = false;
     for (const st of (r.states || [])){
       if (!ids.includes(st.personId)) continue;
@@ -4483,6 +5396,9 @@ async function worldTick(reason, force){
       }
     }
     state.worldTickAt = now();
+    annotateLog(logRef, { stage: 'saved', writeResult: 'saved',
+      written: '环境状态已更新' + (changed ? '' : '（无变化）'),
+      impact: 'Looks 与桌面组件状态已同步。' });
     save();
     const v = currentView();
     if (changed && v && v.app === 'looks') render(true);
@@ -4558,10 +5474,12 @@ async function sendReality(presetText){
       gmSnap.persistent.map(g => '\n长期：' + g.text).join('') +
       gmSnap.once.map(g => '\n本轮一次性（优先于冲突的长期规则）：' + g.text).join('')
     : '';
+  const logRef = {};
   try {
     const raw = await callAI('reality', s.charIds[0] || null, text,
       sceneCtx + crossText + gmText + '\n以主持人身份续写：描写环境、在场角色的动作与对白及后果，停在需要用户下一步选择的地方。' +
-      '不得代替用户决定、说话，不得擅自跳到未来。篇幅适中。');
+      '不得代替用户决定、说话，不得擅自跳到未来。篇幅适中。',
+      { source: '现实', task: 'reality.turn', taskLabel: '主线剧情', logRef });
     const { visible, events } = C.splitMachineEvents(raw);
     s.entries.push({ id: C.uid('re'), kind:'ai', text: visible, at: now(), turnId });
     gmConsume(worldState().gm, gmSnap.once.map(g => g.id));
@@ -4573,11 +5491,15 @@ async function sendReality(presetText){
         { place: s.place, activity:'与你见面中', updatedAt: now() });
     }
     if (!s.charIds.length) applyWorldEvents(null, visible, events, entry.id);
+    annotateLog(logRef, { stage: 'saved', writeResult: 'saved',
+      parsed: '剧情正文 ' + visible.length + ' 字，机器事件 ' + (events || []).length + ' 条',
+      written: visible, impact: '本轮剧情已写入现实。' });
     worldTick('reality', true);
     const snapKeys = Object.keys(s.snapshots).map(Number).sort((a,b) => a-b);
     while (snapKeys.length > 20) delete s.snapshots[snapKeys.shift()];
   } catch(e){
-    toast(e.message + '（你的输入已保留在场景中，可再次发送续写）');
+    if (e.logId) logNotice((e.summary || '剧情生成失败') + ' 你的输入已保留。', e.logId, e.traceId);
+    else toast(e.message + '（你的输入已保留在场景中，可再次发送续写）');
   }
   ui.typing = null;
   const v = currentView();
@@ -5668,10 +6590,12 @@ async function liveDmReply(thread){
   const history = thread.messages.slice(-12).map(m =>
     (m.from === sender.id ? '@' + sender.handle : '@' + other.handle) + '：' + (m.text || '[图片]')).join('\n');
   try {
+    const logRef = {};
     const raw = await callAI('chat', other.personId, history,
       '你正在社交平台 Live 上用账号 @' + other.handle + ' 与 @' + sender.handle +
       ' 私信。你只知道对方是这个账号，不知道也不猜测对方在现实中的身份或与任何人的关系。' +
-      '以角色本人身份自然回复一两句，不要旁白。');
+      '以角色本人身份自然回复一两句，不要旁白。',
+      { source: 'Live', task: 'live.dmReply', taskLabel: '私信回复', logRef });
     const { visible } = C.splitMachineEvents(raw);
     if (visible){
       thread.messages.push({ id: C.uid('dm'), from: other.id, text: visible, image: '', at: now() });
@@ -5778,13 +6702,22 @@ async function liveGenerate(){
     '没有足够依据完成某项时省略该项，全部无法完成则 items 为空数组。\n输入：' + JSON.stringify(batch);
   try {
     L.lastGenAt = now(); L.genCount++;
+    const traceId = C.uid('trace'); const logRef1 = {}, logRef2 = {};
     let raw = await callAI('chat', null, prompt,
-      '你是 Live 平台的内容生成器，只输出协议 JSON。');
+      '你是 Live 平台的内容生成器，只输出协议 JSON。',
+      { source: 'Live', task: 'live.generate', taskLabel: '动态生成', traceId, attempt: 1, logRef: logRef1 });
     let accepted = liveValidateBatch(raw, batch);
     if (!accepted){
+      annotateLog(logRef1, { status: 'failed', stage: 'validate',
+        error: explainError({ stage: 'validate', code: 'LIVE_BATCH_INVALID', message: '批次校验未通过' }),
+        writeResult: 'not_saved', impact: '这批动态没有写入，正在按协议重试。' });
       raw = await callAI('chat', null, prompt + '\n上次输出不符合协议，请严格只输出 JSON。',
-        '你是 Live 平台的内容生成器，只输出协议 JSON。');
+        '你是 Live 平台的内容生成器，只输出协议 JSON。',
+        { source: 'Live', task: 'live.generate', taskLabel: '动态生成', traceId, attempt: 2, logRef: logRef2 });
       accepted = liveValidateBatch(raw, batch);
+      if (!accepted) annotateLog(logRef2, { status: 'failed', stage: 'validate',
+        error: explainError({ stage: 'validate', code: 'LIVE_BATCH_INVALID', message: '重试后批次校验仍未通过' }),
+        writeResult: 'not_saved', impact: '这批动态没有写入。' });
     }
     if (!accepted || !accepted.length) return toast('这次没生成出新内容，稍后再试');
     if (L.processedBatches.includes(batch.batchId)) return;
@@ -5846,9 +6779,16 @@ async function liveNpcReact(userPost){
     '\n输入：' + JSON.stringify(batch);
   try {
     L.genCount++;
-    const raw = await callAI('chat', null, prompt, '你是 Live 平台的内容生成器，只输出协议 JSON。');
+    const logRef = {};
+    const raw = await callAI('chat', null, prompt, '你是 Live 平台的内容生成器，只输出协议 JSON。',
+      { source: 'Live', task: 'live.npcReply', taskLabel: '路人评论', logRef });
     const accepted = liveValidateBatch(raw, batch);
-    if (!accepted || !accepted.length) return;
+    if (!accepted || !accepted.length){
+      annotateLog(logRef, { status: 'failed', stage: 'validate',
+        error: explainError({ stage: 'validate', code: 'LIVE_BATCH_INVALID', message: '回复批次校验未通过或为空' }),
+        writeResult: 'not_saved', impact: '没有 NPC 回复写入，你的帖子已保留。' });
+      return;
+    }
     if (L.processedBatches.includes(batch.batchId)) return;
     L.processedBatches.push(batch.batchId);
     accepted.forEach((item, i) => {
@@ -6630,6 +7570,18 @@ function editTextSheet(title, initial, onSave){
     onSave(v); closeSheet(); save(); render(); toast('已保存');
   };
 }
+function copyText(text){
+  const done = () => toast('已复制');
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(String(text || '')).then(done, () => toast('复制失败'));
+  else {
+    const ta = document.createElement('textarea');
+    ta.value = String(text || ''); document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); } catch(e){ toast('复制失败'); }
+    ta.remove();
+  }
+}
 const ACTIONS = {
   'back': () => goBack(),
   'sheet-close': () => { clearFormDrafts('sheet:'); closeSheet(); },
@@ -6692,6 +7644,64 @@ const ACTIONS = {
   }),
   'widgets-reset': () => resetDesktopOrder(),
   'set-api': () => push('api'),
+  'set-apilog': () => {
+    const settings = logSettings();
+    if (!settings.noticeSeen){
+      settings.noticeSeen = true; saveLogSettings(settings);
+      sheet('<h2>接口日志</h2><p style="line-height:1.65;color:var(--muted)">' +
+        '日志只保存在这台手机上，不会记录 API 密钥。记录正文时可能包含私人对话与角色设定，' +
+        '可在日志页底部关闭「记录输入与输出正文」，关闭后只记元数据、用量与脱敏错误。</p>' +
+        '<button class="btn" id="log-notice-ok">知道了</button>');
+      $('#log-notice-ok').onclick = () => { closeSheet(); push('apilog'); };
+      return;
+    }
+    push('apilog');
+  },
+  'log-open': (id, el) => {
+    $('#toast').hidden = true;
+    closeSheet();
+    openLogDetail(id, el && el.dataset ? el.dataset.trace : '');
+  },
+  'log-back': () => {
+    if (logReturnCtx) closeLogDetailToOrigin();
+    else goBack();
+  },
+  'log-to-list': () => {
+    logReturnCtx = null;
+    navStack = [{ app: 'settings', page: 'home', params: {} },
+      { app: 'settings', page: 'apilog', params: {} }];
+    render();
+  },
+  'log-range': v => { logFilterState().range = v; render(true); },
+  'log-status': v => { logFilterState().status = v; render(true); },
+  'log-delete': id => confirmSheet('删除这条日志', '正文会一并清除，不能恢复。', '删除', () => {
+    deleteLog(id); toast('已删除'); goBack();
+  }),
+  'log-clear-all': () => confirmSheet('清空全部日志', '全部请求记录与正文都会清除，不能恢复。', '清空', () => {
+    clearApiLogs(); toast('日志已清空'); render();
+  }),
+  'log-copy': arg => {
+    const i = arg.indexOf(':');
+    const l = getLog(arg.slice(0, i));
+    const key = arg.slice(i + 1);
+    let text = '';
+    if (l){
+      if (key.startsWith('seg')) text = ((l.requestSegments || [])[+key.slice(3)] || {}).content || '';
+      else if (key === 'rawUsage') text = JSON.stringify((l.usage || {}).raw || {}, null, 2);
+      else text = l[key] || '';
+    }
+    copyText(text);
+  },
+  'log-copy-diag': id => {
+    const l = getLog(id); if (!l) return toast('该日志已清除');
+    copyText(JSON.stringify({
+      logId: l.logId, traceId: l.traceId, source: l.source, task: l.task,
+      model: l.model, provider: l.provider, endpoint: l.endpoint,
+      startedAt: new Date(l.startedAt).toISOString(), durationMs: l.durationMs,
+      httpStatus: l.httpStatus, status: l.status, stage: l.stage,
+      providerCode: l.providerCode, error: l.error, usage: l.usage,
+      finishReason: l.finishReason, writeResult: l.writeResult }, null, 2));
+  },
   'set-backup': () => push('backup'),
   'wallet-init': () => {
     sheet('<h2>虚拟钱包</h2>' + field('w-balance','余额', state.wallet.balance, 'inputmode="decimal"') +
@@ -6767,22 +7777,54 @@ const ACTIONS = {
   'api-test': async () => {
     saveApiForm();
     const el = $('#api-result'); if (el) el.textContent = '正在测试连接…';
+    const cfg = apiConfig('chat');
+    const url = cfg.base ? cfg.base.replace(/\/+$/,'') +
+      (cfg.base.includes('/chat/completions') ? '' : '/chat/completions') : '';
+    const rec = (!cfg.base || !cfg.model)
+      ? beginLog({ source: '设置', task: 'settings.apiTest', taskLabel: '测试连接',
+          sent: false, model: cfg.model || '', endpoint: url,
+          errorInfo: { code: !cfg.model ? 'NO_MODEL' : 'NOT_SENT' } })
+      : beginLog({ source: '设置', task: 'settings.apiTest', taskLabel: '测试连接',
+          model: cfg.model, provider: providerHost(cfg.base), endpoint: url });
     try {
-      const cfg = apiConfig('chat');
       if (!cfg.base || !cfg.model) throw new Error('请先填写接口地址与模型');
-      const url = cfg.base.replace(/\/+$/,'') + (cfg.base.includes('/chat/completions') ? '' : '/chat/completions');
       const res = await fetch(url, { method:'POST',
         headers: Object.assign({ 'Content-Type':'application/json' },
           cfg.key ? { 'Authorization':'Bearer ' + cfg.key } : {}),
         body: JSON.stringify({ model: cfg.model, messages:[{ role:'user', content:'ping' }], max_tokens: 1 }) });
-      if (!res.ok) throw new Error('API 返回 ' + res.status + '：' + (await res.text()).slice(0,160));
+      const rawText = await res.text().catch(() => '');
+      if (!res.ok){
+        let pCode = '', pMsg = rawText.slice(0, 300);
+        try { const j = JSON.parse(rawText); const pe = j.error || j;
+          pCode = String(pe.code || pe.type || ''); pMsg = String(pe.message || pMsg); } catch(e2){}
+        const info = explainError({ httpStatus: res.status, providerCode: pCode, providerMessage: pMsg });
+        if (rec) finishLog(rec.logId, { status: 'failed', httpStatus: res.status,
+          stage: info.stage, error: info, providerCode: pCode,
+          writeResult: 'not_saved', rawError: redactText(rawText.slice(0, 1000)) });
+        const err = new Error('API 返回 ' + res.status + '：' + rawText.slice(0,160));
+        err.summary = info.summary; if (rec){ err.logId = rec.logId; err.traceId = rec.traceId; }
+        throw err;
+      }
+      let usage = mapUsage(null);
+      try { usage = mapUsage(JSON.parse(rawText)); } catch(e2){}
+      if (rec) finishLog(rec.logId, { status: 'success', httpStatus: res.status,
+        stage: 'received', usage, writeResult: 'saved',
+        impact: '连接测试成功。' });
       state.api.chat.testedOk = true; save();
       if (el) el.textContent = '连接成功 ✓ 可以开始聊天了。';
       toast('连接成功');
     } catch(e){
+      if (rec && cfg.base && cfg.model && !e.logId){
+        const info = explainError({ network: true, message: e.message });
+        finishLog(rec.logId, { status: 'failed', stage: info.stage, error: info,
+          writeResult: 'not_saved', rawError: redactText(e.message || '') });
+        e.summary = info.summary; e.logId = rec.logId; e.traceId = rec.traceId;
+      }
       state.api.chat.testedOk = false; save();
-      if (el) el.textContent = '连接失败：' + e.message +
-        '。若是跨域（CORS）限制，可自托管转发代理后填代理地址。';
+      if (el) el.innerHTML = '连接失败：' + esc(e.summary || e.message) +
+        '。若是跨域（CORS）限制，可自托管转发代理后填代理地址。' +
+        (e.logId ? ' <button data-act="log-open" data-arg="' + esc(e.logId) +
+          '" data-trace="' + esc(e.traceId || '') + '" style="color:var(--accent)">查看详情</button>' : '');
     }
   },
   'backup-export': () => {
@@ -7141,13 +8183,17 @@ const ACTIONS = {
     toast('看看 ' + c.name + ' 有没有发动态…');
     try {
       const raw = await callAI('chat', c.id, null,
-        '以角色身份发一条社交动态：贴合性格与作息，只写正文，一两句。私聊内容保密，不要提及与用户的私聊细节。');
+        '以角色身份发一条社交动态：贴合性格与作息，只写正文，一两句。私聊内容保密，不要提及与用户的私聊细节。',
+        { source: 'Live', task: 'live.charPost', taskLabel: '角色动态' });
       const { visible } = C.splitMachineEvents(raw);
       if (visible){
         state.posts.unshift({ id: C.uid('post'), authorId: c.id, text: visible, image:'', at: now(), likes:[], comments:[] });
         save(); render();
       }
-    } catch(e){ toast(e.message); }
+    } catch(e){
+      if (e.logId) logNotice(e.summary || '生成失败', e.logId, e.traceId);
+      else toast(e.message);
+    }
   },
   'post-profile': id => push('profile', { id }),
   'post-like': id => {
@@ -7498,17 +8544,45 @@ async function fetchModelList(scope){
     : scope === 'reality' && !state.api.reality.useChat
     ? { base: state.api.reality.base, key: getKey('reality') }
     : { base: state.api.chat.base, key: getKey('chat') };
-  if (!cfg.base) return toast('请先填写接口地址，再获取模型列表');
+  if (!cfg.base){
+    const rec0 = beginLog({ source: '设置', task: 'settings.modelList',
+      taskLabel: '获取模型列表', sent: false, errorInfo: { code: 'NOT_SENT' } });
+    if (rec0) logNotice('接口地址未填写，请求未发出。', rec0.logId, rec0.traceId);
+    else toast('请先填写接口地址，再获取模型列表');
+    return;
+  }
   const root = cfg.base.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
   sheet('<h2>选择模型</h2><p style="color:var(--muted)">正在从接口获取模型列表…</p>');
+  const rec = beginLog({ source: '设置', task: 'settings.modelList',
+    taskLabel: '获取模型列表', provider: providerHost(cfg.base), endpoint: root + '/models' });
   try {
     const res = await fetch(root + '/models', {
       headers: cfg.key ? { 'Authorization': 'Bearer ' + cfg.key } : {} });
-    if (!res.ok) throw new Error('接口返回 ' + res.status + '：' + (await res.text()).slice(0, 140));
-    const data = await res.json();
+    const rawText = await res.text().catch(() => '');
+    if (!res.ok){
+      const info = explainError({ httpStatus: res.status, providerMessage: rawText.slice(0, 300) });
+      if (rec) finishLog(rec.logId, { status: 'failed', httpStatus: res.status,
+        stage: info.stage, error: info, writeResult: 'not_saved',
+        rawError: redactText(rawText.slice(0, 1000)) });
+      const err = new Error('接口返回 ' + res.status + '：' + rawText.slice(0, 140));
+      err.summary = info.summary; if (rec){ err.logId = rec.logId; err.traceId = rec.traceId; }
+      throw err;
+    }
+    let data;
+    try { data = JSON.parse(rawText); } catch(e2){
+      const info = explainError({ code: 'BAD_JSON', stage: 'parse' });
+      if (rec) finishLog(rec.logId, { status: 'failed', httpStatus: res.status,
+        stage: 'parse', error: info, writeResult: 'not_saved' });
+      const err = new Error('接口返回的不是合法 JSON');
+      err.summary = info.summary; if (rec){ err.logId = rec.logId; err.traceId = rec.traceId; }
+      throw err;
+    }
     const list = (Array.isArray(data) ? data : data.data || [])
       .map(m => typeof m === 'string' ? m : m && m.id).filter(Boolean).sort();
     if (!list.length) throw new Error('接口没有返回模型');
+    if (rec) finishLog(rec.logId, { status: 'success', httpStatus: res.status,
+      stage: 'received', writeResult: 'unknown',
+      parsed: '模型 ' + list.length + ' 个', impact: '已获取模型列表，尚未选择。' });
     ui.modelList = { scope, list };
     const current = scope === 'world' ? apiWorld().model : scope === 'reality' ? state.api.reality.model : state.api.chat.model;
     sheet('<h2>选择模型（' + list.length + ' 个）</h2>' +
@@ -7525,9 +8599,18 @@ async function fetchModelList(scope){
         row.style.display = list[i].toLowerCase().includes(q) ? '' : 'none');
     };
   } catch(e){
-    sheet('<h2>获取模型列表失败</h2><p style="line-height:1.65;color:var(--muted)">' + esc(e.message) +
+    if (rec && !e.logId){
+      const info = explainError({ network: true, message: e.message });
+      finishLog(rec.logId, { status: 'failed', stage: info.stage, error: info,
+        writeResult: 'not_saved', rawError: redactText(e.message || '') });
+      e.summary = info.summary; e.logId = rec.logId; e.traceId = rec.traceId;
+    }
+    sheet('<h2>获取模型列表失败</h2><p style="line-height:1.65;color:var(--muted)">' +
+      esc(e.summary || e.message) +
       '<br>有些接口不提供 /models，或不允许浏览器跨域（CORS）。你仍可手动输入模型名。</p>' +
-      '<button class="btn" data-act="api-model-manual" data-arg="' + scope + '">手动输入</button>' +
+      (e.logId ? '<button class="btn secondary" data-act="log-open" data-arg="' + esc(e.logId) +
+        '" data-trace="' + esc(e.traceId || '') + '">查看详情</button>' : '') +
+      '<button class="btn" style="margin-top:10px" data-act="api-model-manual" data-arg="' + scope + '">手动输入</button>' +
       '<button class="btn secondary" style="margin-top:10px" data-act="sheet-close">取消</button>');
   }
 }
@@ -7582,7 +8665,8 @@ function commentSheet(postId, replyTo){
     if (post.authorId !== 'user' && !missingSetup('chat')){
       try {
         const raw = await callAI('chat', post.authorId, null,
-          '你在动态下收到评论：「' + text + '」。以角色身份简短回复一句，只输出回复正文。私聊内容保密。');
+          '你在动态下收到评论：「' + text + '」。以角色身份简短回复一句，只输出回复正文。私聊内容保密。',
+          { source: 'Live', task: 'live.commentReply', taskLabel: '评论回复' });
         const { visible } = C.splitMachineEvents(raw);
         if (visible){
           post.comments.push({ id: C.uid('cm'), authorId: post.authorId, text: visible, at: now(), replyTo:'user' });
@@ -7598,7 +8682,8 @@ async function maybeCharReact(){
   const c = state.chars[Math.floor(Math.random() * state.chars.length)];
   try {
     const raw = await callAI('chat', c.id, null,
-      '用户刚发了动态：「' + (post.text || '[图片]') + '」。以角色身份简短评论一句，只输出评论正文。');
+      '用户刚发了动态：「' + (post.text || '[图片]') + '」。以角色身份简短评论一句，只输出评论正文。',
+      { source: 'Live', task: 'live.charReact', taskLabel: '角色评论' });
     const { visible } = C.splitMachineEvents(raw);
     if (visible){
       post.comments.push({ id: C.uid('cm'), authorId: c.id, text: visible, at: now() });
@@ -7664,12 +8749,35 @@ document.addEventListener('change', e => {
     state.api.reality.useChat = el.checked; save(); render(); return;
   } else if (act === 'api-world-share'){
     apiWorld().useReality = el.checked; save(); render(); return;
+  } else if (act === 'log-filter'){
+    logFilterState()[arg] = el.value; render(true); return;
+  } else if (act === 'log-record-body'){
+    const settings = logSettings();
+    if (el.checked && settings.recordBody === false){
+      confirmSheet('记录输入与输出正文',
+        '开启后，日志正文可能包含私人对话与角色设定，只保存在这台手机上。确定开启？',
+        '开启', () => {
+          const s2 = logSettings(); s2.recordBody = true; saveLogSettings(s2); render(true);
+        });
+      render(true); return;
+    }
+    settings.recordBody = el.checked; saveLogSettings(settings); render(true); return;
+  } else if (act === 'log-retention'){
+    const settings = logSettings();
+    settings.retentionDays = +el.value; saveLogSettings(settings);
+    apiLogsCache = pruneLogs(loadApiLogs(), settings, now()); persistApiLogs();
+    render(true); return;
+  } else if (act === 'log-maxcount'){
+    const settings = logSettings();
+    settings.maxCount = +el.value; saveLogSettings(settings);
+    apiLogsCache = pruneLogs(loadApiLogs(), settings, now()); persistApiLogs();
+    render(true); return;
   }
   save();
 });
 document.addEventListener('input', e => {
   const el = e.target.closest('[data-input]'); if (!el) return;
-  const map = { 'contact-search':'contactQ', 'wb-search':'wbQ', 'shop-search':'shopQ', 'live-search':'liveQuery', 'live-dm-search':'liveDmQuery', 'talk-search':'talkQuery', 'shelf-search':'shelfQ' };
+  const map = { 'contact-search':'contactQ', 'wb-search':'wbQ', 'shop-search':'shopQ', 'live-search':'liveQuery', 'live-dm-search':'liveDmQuery', 'talk-search':'talkQuery', 'shelf-search':'shelfQ', 'log-search':'logQ', 'log-detail-search':'logDetailQ' };
   ui[map[el.dataset.input]] = el.value;
   const pos = el.selectionStart;
   render();

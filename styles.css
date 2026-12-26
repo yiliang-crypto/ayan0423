@@ -1341,3 +1341,53 @@ body.editing .wg{animation:wiggle .28s infinite alternate}
   .wg-notif,.wg-cal{padding:calc(14px*var(--desk-scale,1)) calc(14px*var(--desk-scale,1)) calc(11px*var(--desk-scale,1))}
   .wg-pixel{height:calc(36px*var(--desk-scale,1))}.wg-flower{width:calc(66px*var(--desk-scale,1))}
 }
+
+/* 接口日志 v58：参考图分组卡结构，ayan iOS 浅色风格 */
+#toast.has-detail{display:flex;align-items:center;gap:12px;text-align:left}
+.toast-detail{color:#7dd3fc;font-weight:600;min-height:32px;padding:2px 4px;flex:none}
+.log-note{color:var(--muted);font-size:13px;line-height:1.6;margin:0 4px 12px}
+.log-page .chips{margin-bottom:10px}
+.log-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+.log-sel{display:flex;align-items:center;gap:6px;background:var(--card);border-radius:10px;
+  padding:6px 10px;font-size:13px;color:var(--muted)}
+.log-sel select{flex:1;min-width:0;border:0;background:none;font-size:14px;color:var(--text)}
+.log-stats{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:14px}
+.log-stats>div{background:var(--card);border-radius:12px;padding:10px 4px;text-align:center}
+.log-stats b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.log-stats span{font-size:11px;color:var(--muted)}
+.log-group{background:var(--card);border-radius:16px;overflow:hidden;margin-bottom:14px;
+  box-shadow:0 1px 4px rgba(30,50,80,.06)}
+.log-group-head{display:flex;justify-content:space-between;align-items:center;
+  padding:12px 14px;font-weight:700;font-size:16px;border-bottom:1px solid var(--line)}
+.log-group-head .sub{color:var(--muted);font-weight:400;font-size:13px}
+.log-row{display:flex;gap:10px;width:100%;text-align:left;padding:11px 14px;align-items:flex-start}
+.log-row+.log-row{border-top:1px solid var(--line)}
+.log-row .grow{flex:1;min-width:0}
+.log-dot{width:9px;height:9px;border-radius:50%;margin-top:7px;flex:none;background:#c7c7cc}
+.log-dot.success{background:#34c759}.log-dot.failed{background:#ff3b30}
+.log-dot.running{background:#ff9500}.log-dot.not_sent{background:#8e8e93}
+.log-dot.cancelled,.log-dot.interrupted{background:#ffcc00}
+.log-row-title{display:block;font-weight:600;font-size:15px}
+.log-row-err{display:block;color:#d70015;font-size:13px;margin-top:2px}
+.log-row-sub{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;
+  font-variant-numeric:tabular-nums}
+.log-row-time{color:var(--muted);font-size:12.5px;flex:none;font-variant-numeric:tabular-nums}
+.log-tag{font-size:11px;padding:1px 7px;border-radius:999px;vertical-align:2px}
+.log-tag.ok{background:#e3f7e8;color:#1d7a3a}
+.log-what{padding:14px}
+.log-what-title{font-size:17px;font-weight:700;margin-bottom:6px}
+.log-what p{margin:4px 0;color:var(--muted);line-height:1.6;font-size:14px}
+.log-k{color:var(--muted);width:96px;flex:none;font-size:14px}
+.log-v{word-break:break-all;font-size:14px}
+.log-nav{display:flex;gap:10px;margin-bottom:18px}
+.log-nav>*{flex:1}
+.log-seg{margin-bottom:10px}
+.log-seg-head{font-weight:600;margin:0 4px 6px}
+.log-seg-head .sub{color:var(--muted);font-weight:400;font-size:13px}
+.log-details{background:var(--card);border-radius:12px;padding:10px 14px;margin-bottom:10px}
+.log-details summary{cursor:pointer;font-weight:600;min-height:32px}
+.log-pre{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.55;
+  background:#f7f7fa;border-radius:10px;padding:10px;max-height:46vh;overflow:auto;
+  font-family:ui-monospace,Menlo,monospace}
+.log-copy{margin-top:8px}
+.talk-error button{color:var(--accent);font-weight:600;min-height:32px}
