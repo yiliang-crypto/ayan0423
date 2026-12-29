@@ -856,7 +856,7 @@ function widgetCounts(){
     const seenAt = logSettings().seenAt || 0;
     logFails = loadApiLogs().filter(l =>
       (l.status === 'failed' || l.status === 'interrupted') &&
-      (Date.parse(l.startedAt) || 0) > seenAt).length;
+      (l.startedAt || 0) > seenAt).length;
   } catch(e){}
   const sys = (Array.isArray(state.pendingEffects) ? state.pendingEffects.length : 0) +
     (w.error || w.status === 'failed' ? 1 : 0) + logFails;
