@@ -1391,3 +1391,25 @@ body.editing .wg{animation:wiggle .28s infinite alternate}
   font-family:ui-monospace,Menlo,monospace}
 .log-copy{margin-top:8px}
 .talk-error button{color:var(--accent);font-weight:600;min-height:32px}
+
+/* 记忆摘录 v62：参考深色摘要列表版式，保留 ayan iOS 浅色 */
+.mem-page .mem-every{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.mem-search{display:flex;gap:8px;align-items:center;margin:14px 0}
+.mem-search input[type=search]{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line,#e3e3e8);border-radius:12px;background:#fff;font-size:15px}
+.mem-search select{padding:10px;border:1px solid var(--line,#e3e3e8);border-radius:12px;background:#fff}
+.mem-batch{background:#fff;border-radius:16px;margin:0 0 12px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.05)}
+.mem-batch-head{display:flex;align-items:center;width:100%;text-align:left;padding:14px 16px;background:none;border:0}
+.mem-batch-head .grow{flex:1}
+.mem-batch-head small{display:block;color:var(--muted,#8a8a93);margin-top:3px}
+.mem-batch-body{padding:0 16px 14px}
+.mem-fact{display:flex;gap:8px;padding:10px 0;border-top:1px solid var(--line,#eee)}
+.mem-fact-main{flex:1;text-align:left;background:none;border:0;padding:0;min-width:0}
+.mem-cat{display:block;font-size:12px;color:#b03a2e;font-weight:600}
+.mem-fact-text{display:block;margin:3px 0;line-height:1.55}
+.mem-fact-meta{display:block;font-size:12px;color:var(--muted,#8a8a93)}
+.mem-fact-btns{display:flex;flex-direction:column;gap:6px}
+.mem-fact-btns button{background:#f4f4f6;border:0;border-radius:10px;width:34px;height:34px;display:grid;place-items:center}
+.mem-batch-btns{display:flex;gap:10px;margin-top:10px}
+.mem-batch-btns button{flex:1;padding:10px;border:1px solid var(--line,#e3e3e8);border-radius:12px;background:#fff}
+.mem-now-box{border:1.5px dashed #c9c9d1;border-radius:16px;padding:16px;text-align:center;margin:18px 0 28px;background:rgba(255,255,255,.6)}
+.mem-now-box p{color:var(--muted,#8a8a93);margin:0 0 12px}
