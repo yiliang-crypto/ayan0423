@@ -851,8 +851,15 @@ function widgetCounts(){
     if (liveState().accounts.length) live = liveUnreadNotif() + liveUnreadDm();
   } catch(e){}
   const w = worldState();
+  let logFails = 0;
+  try {
+    const seenAt = logSettings().seenAt || 0;
+    logFails = loadApiLogs().filter(l =>
+      (l.status === 'failed' || l.status === 'interrupted') &&
+      (Date.parse(l.startedAt) || 0) > seenAt).length;
+  } catch(e){}
   const sys = (Array.isArray(state.pendingEffects) ? state.pendingEffects.length : 0) +
-    (w.error || w.status === 'failed' ? 1 : 0);
+    (w.error || w.status === 'failed' ? 1 : 0) + logFails;
   return { talk, live, sys, total: talk + live + sys };
 }
 function desktopWidgetsMap(){
@@ -2227,6 +2234,8 @@ function logSelect(fieldName, label, options, current){
       esc(t) + '</option>').join('') + '</select></label>';
 }
 function apiLogPage(){
+  const seenSettings = logSettings();
+  if ((seenSettings.seenAt || 0) < now()){ seenSettings.seenAt = now(); saveLogSettings(seenSettings); }
   const f = logFilterState();
   const all = loadApiLogs();
   const filtered = queryLogs(all, Object.assign({}, f, { q: ui.logQ || '' }), now());
