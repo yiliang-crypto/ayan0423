@@ -6063,6 +6063,21 @@ const MEM_ACTIONS = {
   }
 };
 
+
+function inferShopCat(shop){
+  if (shop.cat && shop.cat !== '全部' && CAT.foodCategories.includes(shop.cat)) return shop.cat;
+  const text = [shop.name, shop.cuisine, shop.desc, ...(shop.menu||[]).map(d => d.name)].filter(Boolean).join(' ');
+  const rules = [
+    ['咖啡甜点', /咖啡|cafe|bakery|甜点|蛋糕|面包|可颂|拿铁|lumière|烘焙/i],
+    ['日料', /寿司|刺身|味噌|日料|和食|旬味|和心|拉面|烏龍|乌冬|天妇罗|kagaribi|washin|麺|麵处|面处/i],
+    ['韩餐', /韩|泡菜|石锅|拌饭|部队锅|年糕|烤肉.*韩|首尔|弘大|江南/i],
+    ['快餐', /汉堡|薯条|炸鸡|快餐|grill|deli|burger|披萨|pizza/i],
+    ['中餐', /中餐|牛肉面|水饺|馄饨|包子|川菜|粤菜|火锅|炒饭|盖饭|面馆|饺子/i]
+  ];
+  for (const [cat, re] of rules) if (re.test(text)) return cat;
+  return '全部';
+}
+
 /* ---------- Calendar ---------- */
 PAGES.calendar = {
   home(){
@@ -7903,7 +7918,7 @@ function foodCartFab(){
 }
 PAGES.food = {
   home(){
-    const list = allShops().filter(s => ui.foodCat === '全部' || s.cat === ui.foodCat);
+    const list = allShops().filter(s => ui.foodCat === '全部' || inferShopCat(s) === ui.foodCat);
     const active = state.orders.filter(o => o.kind === 'food' && o.status !== 'cancelled' &&
       !C.isDelivered(C.orderStatus(o, now()))).sort((a,b) => b.createdAt - a.createdAt)[0];
     return '<div class="food-page"><div class="scroll food-scroll">' +
