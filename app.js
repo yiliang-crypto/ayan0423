@@ -6066,18 +6066,19 @@ const MEM_ACTIONS = {
 /* ---------- Calendar ---------- */
 PAGES.calendar = {
   home(){
-    const base = ui.calMonth ? new Date(ui.calMonth) : new Date();
+    const storyD = new Date(storyNowMs());
+    const base = ui.calMonth ? new Date(ui.calMonth) : storyD;
     const y = base.getFullYear(), m = base.getMonth();
     const first = new Date(y, m, 1);
     const startDay = first.getDay();
     const daysIn = new Date(y, m + 1, 0).getDate();
-    const sel = ui.calSel || C.dateStr(new Date());
+    const sel = ui.calSel || C.dateStr(storyD);
     const evOn = ds => state.events.filter(e => e.date === ds);
     let cells = ['日','一','二','三','四','五','六'].map(d => '<div class="dow">' + d + '</div>').join('');
     for (let i = 0; i < startDay; i++) cells += '<div></div>';
     for (let d = 1; d <= daysIn; d++){
       const ds = y + '-' + String(m+1).padStart(2,'0') + '-' + String(d).padStart(2,'0');
-      const isToday = ds === C.dateStr(new Date());
+      const isToday = ds === C.dateStr(storyD);
       cells += '<button class="cal-day ' + (isToday?'today':'') + (ds===sel?' sel':'') +
         '" data-act="cal-day" data-arg="' + ds + '">' + d +
         (evOn(ds).length ? '<span class="dots">' + evOn(ds).slice(0,3).map(() => '<i></i>').join('') + '</span>' : '') +
@@ -6097,6 +6098,12 @@ PAGES.calendar = {
       '<div class="sub">' + esc([e.place, (e.participants||[]).filter(p=>p!=='user').map(personName).join('、')]
         .filter(Boolean).join(' · ')) + '</div></span><span class="chev">›</span></button>').join('') + '</div>'
       : '<div class="empty">这一天还没有约定。聊天里明确约好的见面会自动记到这里。</div>') +
+    (() => { const up = state.events.filter(e => e.date && e.date >= C.dateStr(storyD) && e.status !== 'cancelled')
+        .sort((a,b) => a.date.localeCompare(b.date)).slice(0, 8);
+      return up.length ? '<div class="group-title" style="margin-top:18px">接下来的计划</div><div class="group">' +
+        up.map(e => '<button class="row" data-act="event-open" data-arg="' + e.id + '">' +
+          '<span style="color:var(--danger);font-weight:600;width:86px;flex:none">' + e.date.slice(5).replace('-','.') + '</span>' +
+          '<span class="grow"><div>' + esc(e.title) + '</div><div class="sub">' + esc(e.date + ' ' + WEEK[new Date(e.date+'T12:00').getDay()] + (e.time ? ' ' + e.time : '')) + '</div></span><span class="chev">›</span></button>').join('') + '</div>' : ''; })() +
     '</div>';
   },
   eventOpen(p){
