@@ -869,7 +869,7 @@ function desktopWidgetsMap(){
   const main = cast[0] || state.chars[0] || null;
   const st = main ? (state.charStates[main.id] || {}) : {};
   const story = new Date(storyNowMs());
-  const os = String(st.innerOs || '').trim().replace(/^[（(]|[）)]$/g, '');
+  const os = String(st.innerOs || '').trim().replace(/^[（(]|[）)]$/g, '').slice(0, 26);
   const c = widgetCounts();
   const dayMs = 86400000;
   const storyDay = new Date(story.getFullYear(), story.getMonth(), story.getDate()).getTime();
@@ -5365,7 +5365,7 @@ async function worldTick(reason, force){
       (recentTalk ? '最近 Talk：\n' + recentTalk + '\n' : '') +
       '手机上最近的事：' + JSON.stringify(crossAppContext(ids)) + '\n' +
       '请根据时间流逝、作息、剧情与聊天，更新每个角色此刻的状态。只输出一个 JSON 对象，不要 Markdown：\n' +
-      '{"states":[{"personId":"原样ID","place":"只写地点名，不要带时间词","mood":"心情，短","body":"身体状况，短","activity":"正在做什么，短","innerOs":"此刻心里一闪而过的念头，第一人称，≤30字"}],' +
+      '{"states":[{"personId":"原样ID","place":"只写地点名，不要带时间词","mood":"心情，短","body":"身体状况，短","activity":"正在做什么，短","innerOs":"此刻心里一闪而过的念头，第一人称，≤26字"}],' +
       '"effects":[{"personId":"ID","type":"talk或live","text":"内容"}]}\n' +
       '规则：states 必须覆盖全部角色，mood/body 不得填未知；innerOs 是没说出口的内心独白（不是台词、不对 User 说话），贴合性格与当下处境；与 User 在一起时 activity 写与 User 相关的事；' +
       'effects 只在触发原因为现实剧情结束、且角色分开后自然会发时才给（talk≤40字私信口吻，live≤120字公开帖子不泄露私密细节），' +
@@ -5395,7 +5395,7 @@ async function worldTick(reason, force){
         mood: String(st.mood || '').slice(0, 30),
         body: String(st.body || '').slice(0, 30),
         activity: String(st.activity || '').slice(0, 60),
-        innerOs: String(st.innerOs || '').trim().slice(0, 30) ||
+        innerOs: String(st.innerOs || '').trim().slice(0, 26) ||
           (state.charStates[st.personId] || {}).innerOs || '',
         updatedAt: now() });
       changed = true;
