@@ -6124,7 +6124,7 @@ PAGES.calendar = {
   eventOpen(p){
     const e = state.events.find(x => x.id === p.id);
     if (!e) return navbar('日历') + '<div class="scroll"><div class="empty">事件不存在</div></div>';
-    const due = e.date === C.dateStr(new Date()) && e.status !== 'cancelled';
+    const due = e.date === C.dateStr(new Date(storyNowMs())) && e.status !== 'cancelled';
     return navbar('事件详情', { action:{ label:'编辑', act:'event-edit', arg:e.id } }) + '<div class="scroll">' +
     '<div class="large-title" style="font-size:26px">' + esc(e.title) + '</div>' +
     '<div class="group">' +
@@ -8835,7 +8835,7 @@ const ACTIONS = {
       const place = val('re-place') || '街角';
       const session = { id: C.uid('scene'), charIds, place, startedAt: now(),
         entries: [{ id: C.uid('re'), kind:'sys',
-          text: WEEK[new Date().getDay()] + ' ' + fmtTime(now()) + ' · ' + place +
+          text: WEEK[new Date(storyNowMs()).getDay()] + ' ' + fmtTime(storyNowMs()) + ' · ' + place +
             (charIds.length ? '，' + charIds.map(personName).join('、') + ' 在场' : '，你独自一人'), at: now() }] };
       state.reality.sessions.push(session);
       ui.realityId = session.id;
@@ -9248,7 +9248,7 @@ function movePrompt(arg, dir){
   save(); render();
 }
 function shiftMonth(dir){
-  const base = ui.calMonth ? new Date(ui.calMonth) : new Date();
+  const base = ui.calMonth ? new Date(ui.calMonth) : new Date(storyNowMs());
   base.setMonth(base.getMonth() + dir);
   ui.calMonth = base.toISOString(); render();
 }
