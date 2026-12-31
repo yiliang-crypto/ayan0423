@@ -55,7 +55,7 @@ function glossIcon(id, c1, c2, inner, pattern){
     '<rect x=".75" y=".75" width="58.5" height="58.5" rx="13.5" fill="none" stroke="#000000" stroke-opacity=".18" stroke-width="1.5"/></svg>';
 }
 function appIconSvg(app){
-  const d = new Date();
+  const d = new Date(typeof storyNowMs === 'function' ? storyNowMs() : Date.now());
   const wd = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][d.getDay()];
   switch(app){
     case 'feed': // LIVE: X-style black tile, bold white L with diagonal cut
@@ -1827,7 +1827,7 @@ function buildMessages(kind, charId, userText, extraSystem){
   const ctx = { charName: personName(charId), userName: state.user.name || 'User',
     charCard: charCardText(charById(charId)), userCard: userCardText(),
     worldinfo, history: historyText,
-    time: new Date().toLocaleString('zh-CN', { weekday:'long', hour:'2-digit', minute:'2-digit' }) };
+    time: new Date(storyNowMs()).toLocaleString('zh-CN', { weekday:'long', hour:'2-digit', minute:'2-digit' }) };
   let msgs = C.assemblePreset(preset, ctx);
   const segments = msgs.map(m => ({ source: segmentSourceOf(m.identifier),
     role: m.role, identifier: m.identifier || '', content: m.content }));
@@ -2049,7 +2049,7 @@ function applyWorldEvents(charId, visibleText, machineEvents, sourceRef, context
     }
   }
   if (!(machineEvents || []).some(e => e.type === 'appointment')){
-    const agree = C.extractAgreement((contextText ? contextText + ' ' : '') + visibleText, new Date());
+    const agree = C.extractAgreement((contextText ? contextText + ' ' : '') + visibleText, new Date(storyNowMs()));
     if (agree && charId){
       const { event, created } = C.upsertEvent(state.events, Object.assign({}, agree, {
         participants: ['user', charId], source: sourceRef, knownBy: ['user', charId] }));
@@ -5358,7 +5358,7 @@ async function worldTick(reason, force){
         body: st.body || '', activity: st.activity || '', innerOs: st.innerOs || '' };
     });
     const prompt = '你是 ayan 的世界环境导演，只维护环境状态，不演剧情、不替任何人说话。\n' +
-      '当前真实时间：' + new Date().toLocaleString('zh-CN') + '。触发原因：' + reason + '。\n' +
+      '当前故事时间：' + new Date(storyNowMs()).toLocaleString('zh-CN') + '。触发原因：' + reason + '。\n' +
       '角色卡：\n' + ids.map(id => charCardText(charById(id))).join('\n---\n') + '\n' +
       '当前状态：' + JSON.stringify(cur) + '\n' +
       (recentReality ? '最近现实剧情：\n' + recentReality + '\n' : '') +
@@ -5479,8 +5479,8 @@ async function sendReality(presetText){
   const entry = { id: C.uid('re'), kind:'me', text, at: now(), turnId };
   s.entries.push(entry);
   ui.typing = 'reality'; render();
-  const d = new Date();
-  const sceneCtx = '当前场景：' + WEEK[d.getDay()] + ' ' + fmtTime(now()) + '，地点「' + s.place + '」，在场角色：' +
+  const d = new Date(storyNowMs());
+  const sceneCtx = '当前场景：' + WEEK[d.getDay()] + ' ' + fmtTime(storyNowMs()) + '，地点「' + s.place + '」，在场角色：' +
     (s.charIds.length ? s.charIds.map(id => charCardText(charById(id))).join('\n---\n') : '无（用户独处）') +
     '。此前场景记录：\n' + s.entries.slice(-14).map(e =>
       (e.kind === 'me' ? (state.user.name || 'User') + '：' : e.kind === 'ai' ? '' : '[场景] ') + e.text).join('\n');
@@ -6145,7 +6145,7 @@ PAGES.calendar = {
   },
   eventEdit(p){
     const e = p.id ? state.events.find(x => x.id === p.id)
-      : { title:'', date: p.date || C.dateStr(new Date()), time:'', place:'', participants:['user'] };
+      : { title:'', date: p.date || C.dateStr(new Date(storyNowMs())), time:'', place:'', participants:['user'] };
     if (!e) return navbar('日历') + '<div class="scroll"><div class="empty">事件不存在</div></div>';
     return navbar(p.id ? '编辑事件' : '添加事件', { action:{ label:'保存', act:'event-save', arg:p.id || '' } }) +
     '<div class="scroll">' + field('ev-title','标题', e.title) +
@@ -7401,7 +7401,7 @@ async function liveGenerate(){
   liveEnsureNpcPool();
   const authors = L.accounts.filter(a => a.personId !== 'user');
   const picked = authors.sort(() => Math.random() - 0.5).slice(0, 8);
-  const dateText = new Date().toLocaleDateString('zh-CN',
+  const dateText = new Date(storyNowMs()).toLocaleDateString('zh-CN',
     { month: 'long', day: 'numeric', weekday: 'long' });
   const publicFacts = [{ id: 'today', text: '今天是' + dateText + '。' }];
   try { memoryState().facts.filter(f => !f.deleted && (f.knowers || []).includes('public'))
