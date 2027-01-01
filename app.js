@@ -7410,7 +7410,7 @@ async function liveGenerate(){
     if (ev.status !== 'cancelled' && ev.public)
       publicFacts.push({ id: 'ev_' + ev.id, text: ev.date + ' ' + ev.title });
   const batch = { version: 1, batchId: C.uid('batch'),
-    now: new Date().toISOString(), locale: 'zh-CN',
+    now: new Date(storyNowMs()).toISOString(), locale: 'zh-CN',
     tasks: picked.map((a, i) => ({
       taskId: 't_' + (i + 1), kind: 'post', authorId: a.id,
       voice: a.voice || (a.kind + '账号，语气自然'),
@@ -7490,7 +7490,7 @@ async function liveNpcReact(userPost){
       parent.text.slice(0, 200) + '\n' : '') +
     '用户 @' + ((liveAcc(userPost.authorId) || {}).handle || '') +
     (userPost.replyTo ? ' 的评论：' : ' 的帖子：') + userPost.text.slice(0, 300);
-  const batch = { version: 1, batchId: C.uid('batch'), now: new Date().toISOString(),
+  const batch = { version: 1, batchId: C.uid('batch'), now: new Date(storyNowMs()).toISOString(),
     locale: 'zh-CN',
     tasks: picked.map((a, i) => ({ taskId: 't_' + (i + 1), kind: 'reply',
       authorId: a.id, voice: a.voice || '普通用户，语气自然',
