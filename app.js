@@ -794,7 +794,8 @@ function closeApp(){
 function navbar(title, opts){
   opts = opts || {};
   return '<header class="navbar">' +
-    '<button class="back" data-act="back" aria-label="返回">‹ ' + (navStack.length > 1 ? '返回' : '桌面') + '</button>' +
+    '<button class="back" data-act="back" aria-label="返回">' +
+    (opts.backLabel ? esc(opts.backLabel) : '‹ ' + (navStack.length > 1 ? '返回' : '桌面')) + '</button>' +
     '<div class="title">' + esc(title) + '</div>' +
     (opts.action ? '<button class="action" data-act="' + opts.action.act + '" data-arg="' + esc(opts.action.arg || '') + '">' + esc(opts.action.label) + '</button>'
                  : '<span style="min-width:44px"></span>') +
@@ -1779,14 +1780,17 @@ function apiConfig(kind){
 }
 function charCardText(c){
   if (!c) return '';
-  return ['角色：' + c.name, c.job && '职业：' + c.job, c.personality && '性格：' + c.personality,
+  return ['角色：' + c.name, c.gender && '性别：' + c.gender,
+    (c.identity || c.job) && '身份：' + (c.identity || c.job),
+    c.appearance && '外貌：' + c.appearance, c.personality && '性格：' + c.personality,
     c.speech && '说话习惯：' + c.speech, c.relation && '与 User 的关系：' + c.relation,
     c.background && '背景：' + c.background, c.places && '常去地点：' + c.places,
     c.routine && '作息：' + c.routine, c.extra].filter(Boolean).join('\n');
 }
 function userCardText(){
   const u = state.user;
-  return ['User：' + (u.name || '未命名'), u.callName && '希望被称呼为：' + u.callName, u.bio && '简介：' + u.bio]
+  return ['User：' + (u.name || '未命名'), u.callName && '希望被称呼为：' + u.callName,
+    u.signature && '简介/签名：' + u.signature, u.bio && 'User 设定：' + u.bio]
     .filter(Boolean).join('\n');
 }
 function visibleHistory(charId, limit){
@@ -2082,6 +2086,18 @@ const field = (id, label, val, attrs) => '<div class="field"><label for="' + id 
 const area = (id, label, val, ph) => '<div class="field"><label for="' + id + '">' + label + '</label>' +
   '<textarea id="' + id + '" placeholder="' + esc(ph || '') + '">' + esc(val || '') + '</textarea></div>';
 const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+/* v73 卡片填写页（参考图：大头像+相机角标、分组白卡） */
+const cardAvatar = (person, act, arg) =>
+  '<div class="card-edit-avatar"><button class="card-edit-photo" data-act="' + act + '" data-arg="' + esc(arg || '') + '" aria-label="更换头像">' +
+  avatarHtml(person, 'card-edit-img') +
+  '<span class="card-edit-cam">' + TALK_ICONS.camera + '</span></button>' +
+  '<button class="card-edit-change" data-act="' + act + '" data-arg="' + esc(arg || '') + '">更换头像</button></div>';
+const cardRow = (id, label, value, ph, attrs) =>
+  '<div class="card-edit-row"><label for="' + id + '">' + label + '</label>' +
+  '<input type="text" id="' + id + '" value="' + esc(value || '') + '" placeholder="' + esc(ph || '') + '" ' + (attrs || '') + '></div>';
+const cardArea = (id, value, ph, cls, attrs) =>
+  '<div class="card-edit-area ' + (cls || '') + '"><textarea id="' + id + '" placeholder="' + esc(ph || '') + '" ' + (attrs || '') + '>' +
+  esc(value || '') + '</textarea></div>';
 const switchRow = (label, checked, act, arg) => '<div class="row"><span class="grow">' + label + '</span>' +
   '<span class="switch"><input type="checkbox" data-change="' + act + '" data-arg="' + esc(arg || '') + '"' +
   (checked ? ' checked' : '') + '><span class="track"></span></span></div>';
@@ -2123,7 +2139,7 @@ PAGES.contacts = {
     '<div class="group-title">我的名片</div><div class="group">' +
       '<button class="row" data-act="user-edit">' + avatarHtml(state.user) +
       '<span class="grow"><div>' + esc(state.user.name || '创建我的名片') + '</div>' +
-      '<div class="sub">' + esc(state.user.bio || '头像、姓名、称呼与简介') + '</div></span><span class="chev">›</span></button></div>' +
+      '<div class="sub">' + esc(state.user.signature || state.user.bio || '头像、姓名、称呼与简介') + '</div></span><span class="chev">›</span></button></div>' +
     '<div class="group-title">角色</div>' +
     (list.length ? '<div class="group">' + list.map(c =>
       '<button class="row" data-act="char-open" data-arg="' + c.id + '">' + avatarHtml(c) +
@@ -2134,19 +2150,23 @@ PAGES.contacts = {
   },
   userEdit(){
     const u = state.user;
-    return navbar('我的名片', { action:{ label:'保存', act:'user-save' } }) +
-    '<div class="scroll">' +
-    '<div style="text-align:center;margin:10px 0 18px">' + avatarHtml(u, 'big') +
-    '<div><button data-act="user-avatar" style="color:var(--accent)">更换头像</button>' +
-    '<button data-act="user-bg" style="color:var(--accent)">自定义背景</button></div></div>' +
-    field('f-name','姓名 *', u.name) + field('f-call','希望被称呼为', u.callName) +
-    area('f-bio','简介', u.bio, '让角色了解你') +
-    (u.bg ? '<img src="' + u.bg + '" style="width:100%;border-radius:14px" alt="背景">' : '') +
+    return navbar('我的名片', { backLabel:'取消', action:{ label:'完成', act:'user-save' } }) +
+    '<div class="scroll card-edit">' + cardAvatar(u, 'user-avatar') +
+    '<div class="card-edit-title">基本信息</div><div class="card-edit-group">' +
+    cardRow('f-name','姓名', u.name, '填写你的名字') +
+    cardRow('f-call','称呼', u.callName, '希望被称呼为') + '</div>' +
+    '<div class="card-edit-title">简介 / 签名</div>' +
+    cardArea('f-signature', u.signature, '一句话介绍自己…', 'short', 'maxlength="40" rows="2"') +
+    '<div class="card-edit-title">User 设定</div>' +
+    cardArea('f-bio', u.bio, '性格、外貌、经历，以及你希望对方了解的事…') +
+    '<div style="text-align:center;margin-top:14px"><button data-act="user-bg" style="color:var(--accent)">自定义背景</button></div>' +
+    (u.bg ? '<img src="' + u.bg + '" style="width:100%;border-radius:14px;margin-top:10px" alt="背景">' : '') +
     '</div>';
   },
   charOpen(p){
     const c = charById(p.id); if (!c) return navbar('联系人') + '<div class="scroll"><div class="empty">角色不存在</div></div>';
-    const rows = [['职业',c.job],['性格',c.personality],['说话习惯',c.speech],['关系',c.relation],
+    const rows = [['性别',c.gender],['身份',c.identity || c.job],['外貌',c.appearance],
+      ['性格',c.personality],['说话习惯',c.speech],['关系',c.relation],
       ['背景',c.background],['常去地点',c.places],['作息',c.routine],['补充',c.extra]]
       .filter(r => r[1]).map(r => '<div class="row"><span style="color:var(--muted);width:76px;flex:none">' + r[0] +
         '</span><span class="grow" style="white-space:pre-wrap">' + esc(r[1]) + '</span></div>').join('');
@@ -2162,17 +2182,29 @@ PAGES.contacts = {
     '<button class="btn danger" data-act="char-delete" data-arg="' + c.id + '">删除角色</button></div>';
   },
   charEdit(p){
-    const c = p.id ? charById(p.id) : { name:'' };
+    const c = p.id ? charById(p.id) : { name:'', avatar: ui.pendingCharAvatar || '' };
     if (!c) return navbar('角色') + '<div class="scroll"><div class="empty">角色不存在</div></div>';
-    return navbar(p.id ? '编辑角色' : '添加角色', { action:{ label:'保存', act:'char-save', arg:p.id || '' } }) +
-    '<div class="scroll">' +
-    '<div style="text-align:center;margin:10px 0 18px">' + avatarHtml(c,'big') +
-    '<div><button data-act="char-avatar" data-arg="' + (p.id || '') + '" style="color:var(--accent)">更换头像</button></div></div>' +
-    field('f-name','姓名 *', c.name) + field('f-job','职业', c.job) +
-    area('f-personality','性格', c.personality) + area('f-speech','说话习惯', c.speech, '例如：短句、爱用语气词') +
-    field('f-relation','与你的关系', c.relation) + area('f-background','背景', c.background) +
-    field('f-places','常去地点', c.places) + field('f-routine','作息', c.routine, '例如：夜猫子，上午上课') +
-    area('f-extra','自由补充', c.extra) + '</div>';
+    return navbar(p.id ? '编辑角色' : '添加角色', { backLabel:'取消',
+      action:{ label:'完成', act:'char-save', arg:p.id || '' } }) +
+    '<div class="scroll card-edit">' + cardAvatar(c, 'char-avatar', p.id || '') +
+    '<div class="card-edit-title">基本信息</div><div class="card-edit-group">' +
+    cardRow('f-name','姓名', c.name, '为角色起个名字') +
+    cardRow('f-gender','性别', c.gender, '例如：女 / 男') +
+    cardRow('f-identity','身份', c.identity || c.job, '职业、身份或来历') + '</div>' +
+    '<div class="card-edit-title">性格</div>' +
+    cardArea('f-personality', c.personality, '性格、脾气，以及你希望对方了解的事…') +
+    '<div class="card-edit-title">外貌</div>' +
+    cardArea('f-appearance', c.appearance, '长相、身材、穿着打扮…', 'short') +
+    '<div class="card-edit-title">更多设定</div><div class="card-edit-group">' +
+    cardRow('f-relation','关系', c.relation, '与你的关系') +
+    cardRow('f-places','常去地点', c.places, '') +
+    cardRow('f-routine','作息', c.routine, '例如：夜猫子，上午上课') + '</div>' +
+    '<div class="card-edit-title">说话习惯</div>' +
+    cardArea('f-speech', c.speech, '例如：短句、爱用语气词', 'short') +
+    '<div class="card-edit-title">背景</div>' +
+    cardArea('f-background', c.background, '', 'short') +
+    '<div class="card-edit-title">自由补充</div>' +
+    cardArea('f-extra', c.extra, '', 'short') + '</div>';
   }
 };
 
@@ -8366,12 +8398,15 @@ const ACTIONS = {
   }),
   'user-save': () => {
     const name = val('f-name'); if (!name) return toast('姓名必填');
-    state.user.name = name; state.user.callName = val('f-call'); state.user.bio = val('f-bio');
+    state.user.name = name; state.user.callName = val('f-call');
+    state.user.signature = val('f-signature').slice(0, 40); state.user.bio = val('f-bio');
     save(); toast('名片已保存'); goBack();
   },
   'char-save': id => {
     const name = val('f-name'); if (!name) return toast('姓名必填');
-    const data = { name, job: val('f-job'), personality: val('f-personality'), speech: val('f-speech'),
+    const data = { name, gender: val('f-gender'), identity: val('f-identity'),
+      job: val('f-identity'), appearance: val('f-appearance'),
+      personality: val('f-personality'), speech: val('f-speech'),
       relation: val('f-relation'), background: val('f-background'), places: val('f-places'),
       routine: val('f-routine'), extra: val('f-extra') };
     if (id) Object.assign(charById(id), data);

@@ -1422,3 +1422,24 @@ body.editing .wg{animation:wiggle .28s infinite alternate}
 .map-pin{transform:translate(-50%,-100%) scale(var(--pin-scale,1))}
 .map-pin-btn{background:none;border:0;padding:0;cursor:pointer;font:inherit}
 .map-edit{background:none;border:0;color:var(--accent);font-size:13px;padding:0}
+
+/* v73 User/Char 卡填写页（参考图） */
+.card-edit{background:#f2f2f7}
+.card-edit-avatar{text-align:center;margin:18px 0 26px}
+.card-edit-photo{position:relative;display:inline-block;padding:0}
+.avatar.card-edit-img{width:112px;height:112px;font-size:44px;background:#e4e4e8;color:#8e8e93}
+.card-edit-cam{position:absolute;right:-4px;bottom:2px;width:34px;height:34px;border-radius:50%;
+  background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.14);display:grid;place-items:center;color:#636366}
+.card-edit-cam svg{width:19px;height:19px}
+.card-edit-change{display:block;margin:12px auto 0;color:var(--accent);font-size:16px}
+.card-edit-title{font-size:14px;color:var(--muted);margin:20px 4px 8px}
+.card-edit-group{background:#fff;border-radius:18px;overflow:hidden}
+.card-edit-row{display:flex;align-items:center;gap:14px;padding:15px 18px}
+.card-edit-row+.card-edit-row{border-top:1px solid var(--line)}
+.card-edit-row label{font-size:16px;flex:none;min-width:64px}
+.card-edit-row input{flex:1;min-width:0;font-size:16px;background:none;border:none;outline:none;color:var(--text)}
+.card-edit-row input::placeholder,.card-edit-area textarea::placeholder{color:#aeaeb2}
+.card-edit-area{background:#fff;border-radius:18px;padding:16px 18px}
+.card-edit-area textarea{width:100%;min-height:150px;border:none;outline:none;resize:vertical;
+  font-size:16px;line-height:1.5;background:none;color:var(--text)}
+.card-edit-area.short textarea{min-height:64px}
